@@ -58,6 +58,25 @@ Dagger genera `dagger.Lazy<T>` que funciona como `DoubleCheck`: thread-safe,
 single-init. El primer `.get()` ejecuta el provider bajo synchronized; los
 accesos posteriores retornan el valor cacheado sin lock.
 
+### H vs H2 (Resolver lazy-factory) — eje distinto
+
+O2/P2/Q2 difieren el singleton en el **punto de inyeccion** (`Lazy<T>` del
+framework, grafo compile-time). H/H2 son runtime (ServiceLoader + `Resolver`
+DFS), y el eje lazy de H2 es **service-granular en la frontera del Resolver**:
+
+| Aspecto | H (eager-en-build) | H2 (lazy-factory) |
+|---------|--------------------|--------------------|
+| **Contribucion** | `build()` -> `Map<Class, Any>` materializado | `buildLazy()` -> `Map<Class, () -> Any>` (factory por servicio) |
+| **Resolver** | cachea el map; el Resolver **posee** el singleton | despacha la factory; **no memoiza** |
+| **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) |
+| **Granularidad** | provider (todos sus servicios de golpe) | **servicio** (cada uno a su propio `get()`) |
+| **Tracking** | `builtFeatureCount` (por-provider) | `builtFeatureCount` identico; la laziness por-servicio se prueba con contadores de construccion en `ResolverTest` |
+
+H2 traduce `register(clazz, () -> T)` a este Resolver: el componente `@Scope` se
+crea una vez, pero `{ component.encryption() }` solo instancia `Encryption` cuando
+se pide — `Hash` queda diferido. La identidad la pone el scope, no el Resolver
+(contrato: la factory debe ser idempotente, delegar a un scope o capturar un valor).
+
 ---
 
 ## 2. Comparativa de Benchmarks
@@ -195,6 +214,24 @@ features_usadas / features_totales >= 0.17 -->  Usar eager (mas simple, mas rapi
 **El umbral subio de 0.5 a ~0.17 post-refactor.** La razon: eager ya no tiene el
 penalty masivo de reconstruir el logger en cada init, lo que reduce dramaticamente
 la ventaja relativa de lazy.
+
+### H2: la misma logica a granularidad de **servicio**
+
+H2 lleva el mismo dilema un nivel mas abajo: dentro de un provider que publica
+varios servicios desde un `@Scope` component, ¿construyes todos al primer acceso
+(H) o cada uno a su propio `get()` (H2)? Medido en S22 Ultra (`profiling.mode=None`):
+
+| Escenario | eager (H) | lazy (H2) | Delta |
+|-----------|----------:|----------:|-------|
+| Provider sintetico de 6 servicios caros, pides 1 | 26.782 ns | **6.424 ns** | **H2 4,2× mas rapido** |
+| Mismo provider, pides los 6 | 27.198 ns | 27.723 ns | H2 +1,9% mas lento |
+| Grafo real, pides `Encryption` (no `Hash`) | 2.950 ns | 3.099 ns | H2 +5% mas lento |
+
+**Regla practica H2:** vale la pena solo si `(servicios_no_usados × coste_construccion)
+> (servicios_totales × overhead_dispatch)`. Con servicios triviales (como `Hash` en el
+grafo del demo) el dispatch lazy cuesta mas que el ahorro -> usar H. Con servicios pesados
+(crypto, red, parsing en el constructor) consumidos parcialmente, H2 gana en grande. Ver
+[reporte H2](../pattern-h2-benchmark-report.md).
 
 ### Nota: lazy/eager es ortogonal al criterio bidimensional de wiring
 

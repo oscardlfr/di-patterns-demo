@@ -8,7 +8,13 @@ import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
+import me.tatarka.inject.annotations.Scope
 
+/** kotlin-inject scope: makes this component's `@Provides` a scoped singleton. */
+@Scope
+annotation class AuthKIScope
+
+@AuthKIScope
 @Component
 internal abstract class KIAuthComponent(
     @get:Provides val encryption: EncryptionApi,
@@ -16,7 +22,7 @@ internal abstract class KIAuthComponent(
 ) {
     abstract val auth: AuthApi
 
-    @Provides fun authApi(): AuthApi = DefaultAuthService(encryption, logger)
+    @AuthKIScope @Provides fun authApi(): AuthApi = DefaultAuthService(encryption, logger)
 }
 
 /** Auth provider with flavor [Flavor.KI]. Consumed by pattern J. */

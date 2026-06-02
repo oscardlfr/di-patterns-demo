@@ -518,4 +518,34 @@ class MultiModuleBenchmark {
         benchmarkRule.measureRepeated { runBlocking { sync.sync() } }
         sdk.shutdown()
     }
+
+    // ════════════════════════════════════════════════════════
+    // 14. PATTERN H2 — lazy-factory sibling of H (full scenario set)
+    //
+    // H2 (ALL_LAZY_SDKS[16]) is appended at the end of the registry, so its
+    // tests live in one block instead of interleaving every scenario above.
+    // Same private helpers, same consumer surface — only the wiring differs
+    // (Resolver in lazyServices mode + EncProvider.buildLazy). Run the H/H2
+    // pair to compare: -Pandroid.testInstrumentationRunnerArguments.patterns=H,H2
+    // ════════════════════════════════════════════════════════
+
+    private val sdkH2: MultiModuleSdkApi get() = ALL_LAZY_SDKS[16].second
+
+    @Test fun initCold_H2() = initCold(sdkH2)
+    @Test fun resolveFirst_H2() = resolveFirst(sdkH2)
+    @Test fun lazyInit_noDeps_H2() = lazyInitNoDeps(sdkH2)
+    @Test fun lazyInit_cascade_H2() = lazyInitCascade(sdkH2)
+    @Test fun crossFeatureOp_H2() = crossFeatureOp(sdkH2)
+    @Test fun stress_initShutdown_H2() = stressInitShutdown(sdkH2)
+    @Test fun stress_concurrent_H2() = stressConcurrent(sdkH2)
+    @Test fun stress_resolveAll_H2() = stressResolveAll(sdkH2)
+    @Test fun stress_selective_H2() = stressSelective(sdkH2)
+    @Test fun stress_reInit_H2() = stressReInit(sdkH2)
+    @Test fun stress_incremental_H2() = stressIncremental(sdkH2)
+    @Test fun e2eStartup_H2() = e2eAppStartup(sdkH2)
+
+    // Storage-backend trio (mirrors the Pattern H block in section 13).
+    @Test fun crossFeatureOp_H2_fake() = crossFeatureOpWith(sdkH2, configFake)
+    @Test fun crossFeatureOp_H2_sharedprefs() = crossFeatureOpWith(sdkH2, configSharedPrefs)
+    @Test fun crossFeatureOp_H2_datastore() = crossFeatureOpWith(sdkH2, configDataStore)
 }

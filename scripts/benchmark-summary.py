@@ -48,7 +48,7 @@ def classify_benchmark(name):
     name = name.replace("EMULATOR_", "")
 
     # Multi-module patterns: _PATTERN at end or _PATTERN_ for storage backend variants
-    for pattern in ["E2", "O2", "P2", "Q2", "D", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"]:
+    for pattern in ["E2", "O2", "P2", "Q2", "H2", "D", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"]:
         m = re.match(rf"(.+)_{pattern}(?:_(.+))?$", name)
         if m:
             op = m.group(1)
@@ -140,7 +140,7 @@ def main():
 
     # Order patterns: monolithic first, then multi-module, then scale engines
     mono_order = ["Dagger-A", "Dagger-B", "Dagger-C", "Dagger-D", "Dagger-E", "Dagger-E2", "Dagger-F", "Koin", "Hybrid"]
-    mm_order = ["MM-D", "MM-E", "MM-E2", "MM-G", "MM-H", "MM-I", "MM-J", "MM-K", "MM-L", "MM-M", "MM-N", "MM-O", "MM-P", "MM-Q", "MM-O2", "MM-P2", "MM-Q2"]
+    mm_order = ["MM-D", "MM-E", "MM-E2", "MM-G", "MM-H", "MM-H2", "MM-I", "MM-J", "MM-K", "MM-L", "MM-M", "MM-N", "MM-O", "MM-P", "MM-Q", "MM-O2", "MM-P2", "MM-Q2"]
     scale_order = ["Resolver (H/I/J)", "Registry (E2)"]
     pattern_order = [p for p in mono_order + mm_order + scale_order if p in all_patterns]
 

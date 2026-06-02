@@ -1,298 +1,311 @@
-BENCHMARK RESULTS SUMMARY -- Samsung Galaxy S22 Ultra (SM-S908B) -- 2026-04-25
-Total benchmarks: 453 (DiBenchmark 28 + MultiModuleBenchmark 228 + ScaleBenchmark 37 + MemoryBehaviorTest 97 + StressTortureTest 156)
-All tests: 453/453 PASSED, 0 FAILED
-ScaleBenchmark: 37/37 PASSED
+BENCHMARK RESULTS SUMMARY -- Samsung Galaxy S22 Ultra (SM-S908B) -- 2026-06-03
+Suite: 17 multi-modulo (incl. H2) + 4 monoliticos. Timing (MultiModule/Scale/Di/H2Comparison)
++ correctness (Memory/Stress/MonolithicScope). Run coherente, mismo dispositivo y sesion termica.
+Todos los tests PASSED, 0 FAILED.
 Storage: DataStore (real disk I/O via suspend + runBlocking)
-
-Notes on this run:
- * Snapshot date 2026-04-25, after the typed-exception hierarchy was introduced in di-contracts.
- * Patterns affected by the change (E2, H, I, J, K) measured on the FINAL code state with
- * `synchronized` lifecycle and the catch+remap of `DependencyResolutionException` in the SDK
- * facade. Other patterns (D, G, L, M, N, O, P, Q, O2, P2, Q2) reuse the values gathered earlier
- * in the same session — those code paths are untouched by the change.
- * Cache-hit costs (`Resolve First`) for the five affected patterns converge at ~41 ns; the
- * delta vs the 2026-04-11 baseline is the inherent cost (~10 ns) of the typed try/catch around
- * Class.cast, validated by an A/B run on Pattern H during the same device session.
 
 ====================================================================================================
 
-  MULTI-MODULE BENCHMARKS (16 patrones: D, E2, G, H, I, J, K, L, M, N, O, P, Q, O2, P2, Q2)
+  MULTI-MODULE BENCHMARKS (17 patrones: D, E2, G, H, H2, I, J, K, L, M, N, O, P, Q, O2, P2, Q2)
 
   Init Cold (full graph) -- all values in ns
   ------------------------------------------
-  MM-Q             1,112 ns         == << BEST
-  MM-O             1,241 ns         1.1x
-  MM-Q2            1,307 ns         1.2x
-  MM-O2            1,354 ns         1.2x
-  MM-D             1,456 ns         1.3x
-  MM-G             1,524 ns         1.4x
-  MM-P             1,643 ns         1.5x
-  MM-P2            1,677 ns         1.5x
-  MM-E2            7,665 ns         6.9x
-  MM-N            79,059 ns         71.1x
-  MM-H           104,591 ns         94.1x
-  MM-I           109,328 ns         98.3x
-  MM-J           112,216 ns         100.9x
-  MM-L           158,904 ns         142.9x
-  MM-M           171,523 ns         154.3x
-  MM-K           250,403 ns         << WORST
+  MM-Q            974 ns           == << BEST
+  MM-O          1,216 ns         1.2x
+  MM-Q2          1,297 ns         1.3x
+  MM-O2          1,346 ns         1.4x
+  MM-P2          1,645 ns         1.7x
+  MM-P          1,693 ns         1.7x
+  MM-D          2,288 ns         2.3x
+  MM-G          2,394 ns         2.5x
+  MM-E2          7,739 ns         7.9x
+  MM-N        103,521 ns       106.3x
+  MM-H2        105,823 ns       108.7x
+  MM-I        128,430 ns       131.9x
+  MM-H        133,282 ns       136.9x
+  MM-J        141,339 ns       145.2x
+  MM-L        197,385 ns       202.7x
+  MM-M        209,002 ns       214.7x
+  MM-K        225,764 ns       231.9x << WORST
 
   Resolve First -- all values in ns
   ------------------------------------------
-  MM-Q                13 ns         == << BEST
-  MM-D                14 ns         1.1x
-  MM-G                14 ns         1.1x
-  MM-O                15 ns         1.2x
-  MM-I                41 ns         3.2x
-  MM-H                41 ns         3.2x
-  MM-E2               41 ns         3.2x
-  MM-K                41 ns         3.2x
-  MM-J                41 ns         3.2x
-  MM-P                43 ns         3.4x
-  MM-Q2               63 ns         4.9x
-  MM-O2               65 ns         5.0x
-  MM-P2               88 ns         6.8x
-  MM-N             1,585 ns         123.0x
-  MM-L             1,594 ns         123.7x
-  MM-M             1,619 ns         << WORST
+  MM-D           14.0 ns           == << BEST
+  MM-G           14.2 ns         1.0x
+  MM-Q           18.0 ns         1.3x
+  MM-O           18.2 ns         1.3x
+  MM-P           30.3 ns         2.2x
+  MM-E2           42.2 ns         3.0x
+  MM-I           42.8 ns         3.1x
+  MM-J           42.9 ns         3.1x
+  MM-K           42.9 ns         3.1x
+  MM-H           43.2 ns         3.1x
+  MM-O2           49.9 ns         3.6x
+  MM-Q2           50.0 ns         3.6x
+  MM-P2           89.1 ns         6.4x
+  MM-H2            119 ns         8.5x
+  MM-L          1,557 ns       111.3x
+  MM-N          1,576 ns       112.6x
+  MM-M          1,653 ns       118.2x << WORST
 
   Lazy Init - No Deps (Analytics) -- all values in ns
   ------------------------------------------
-  MM-Q               215 ns         == << BEST
-  MM-O               231 ns         1.1x
-  MM-P               338 ns         1.6x
-  MM-O2              367 ns         1.7x
-  MM-G               392 ns         1.8x
-  MM-Q2              394 ns         1.8x
-  MM-D               411 ns         1.9x
-  MM-P2              511 ns         2.4x
-  MM-E2            1,380 ns         6.4x
-  MM-H             1,745 ns         8.1x
-  MM-J             2,117 ns         9.9x
-  MM-I             2,816 ns         13.1x
-  MM-K             3,872 ns         18.0x
-  MM-L             6,514 ns         30.3x
-  MM-N             6,526 ns         30.4x
-  MM-M            13,694 ns         << WORST
+  MM-Q            221 ns           == << BEST
+  MM-O            229 ns         1.0x
+  MM-P            338 ns         1.5x
+  MM-D            338 ns         1.5x
+  MM-G            387 ns         1.8x
+  MM-Q2            390 ns         1.8x
+  MM-O2            392 ns         1.8x
+  MM-P2            447 ns         2.0x
+  MM-E2          1,449 ns         6.6x
+  MM-H          1,613 ns         7.3x
+  MM-J          2,413 ns        10.9x
+  MM-I          2,455 ns        11.1x
+  MM-H2          3,037 ns        13.7x
+  MM-K          3,416 ns        15.5x
+  MM-L          6,448 ns        29.2x
+  MM-N          6,616 ns        29.9x
+  MM-M         13,274 ns        60.1x << WORST
 
   Lazy Init - Cascade (Sync) -- all values in ns
   ------------------------------------------
-  MM-Q               455 ns         == << BEST
-  MM-O               480 ns         1.1x
-  MM-Q2              796 ns         1.7x
-  MM-D               840 ns         1.8x
-  MM-O2              879 ns         1.9x
-  MM-P               899 ns         2.0x
-  MM-G             1,051 ns         2.3x
-  MM-P2            1,337 ns         2.9x
-  MM-I             3,370 ns         7.4x
-  MM-J             4,301 ns         9.4x
-  MM-E2            5,171 ns         11.4x
-  MM-K             5,672 ns         12.5x
-  MM-H             6,829 ns         15.0x
-  MM-N            20,789 ns         45.7x
-  MM-L            21,762 ns         47.8x
-  MM-M            36,845 ns         << WORST
+  MM-Q            415 ns           == << BEST
+  MM-O            474 ns         1.1x
+  MM-Q2            729 ns         1.8x
+  MM-O2            746 ns         1.8x
+  MM-P            749 ns         1.8x
+  MM-P2          1,172 ns         2.8x
+  MM-D          1,285 ns         3.1x
+  MM-G          1,371 ns         3.3x
+  MM-I          4,326 ns        10.4x
+  MM-E2          4,549 ns        11.0x
+  MM-J          5,474 ns        13.2x
+  MM-K          6,636 ns        16.0x
+  MM-H2          6,950 ns        16.7x
+  MM-H          7,794 ns        18.8x
+  MM-N         30,179 ns        72.7x
+  MM-L         30,984 ns        74.6x
+  MM-M         49,731 ns       119.8x << WORST
 
   Cross-Feature Op (Sync -- DataStore I/O) -- all values in ns
   ------------------------------------------
-  MM-H         4,146,741 ns         == << BEST
-  MM-K         4,188,400 ns         1.0x
-  MM-N         4,275,358 ns         1.0x
-  MM-O2        4,504,231 ns         1.1x
-  MM-P2        4,540,261 ns         1.1x
-  MM-L         4,576,768 ns         1.1x
-  MM-Q2        4,640,834 ns         1.1x
-  MM-Q         4,763,839 ns         1.1x
-  MM-P         4,792,534 ns         1.2x
-  MM-O         4,802,482 ns         1.2x
-  MM-M         4,883,153 ns         1.2x
-  MM-D         5,082,492 ns         << WORST
+  MM-Q      2,237,051 ns           == << BEST
+  MM-M      3,268,088 ns         1.5x
+  MM-P      3,576,547 ns         1.6x
+  MM-K      3,698,770 ns         1.7x
+  MM-D      4,019,460 ns         1.8x
+  MM-N      4,022,838 ns         1.8x
+  MM-L      4,028,305 ns         1.8x
+  MM-Q2      4,028,762 ns         1.8x
+  MM-I      4,038,071 ns         1.8x
+  MM-G      4,050,521 ns         1.8x
+  MM-H      4,065,096 ns         1.8x
+  MM-O      4,074,939 ns         1.8x
+  MM-J      4,089,946 ns         1.8x
+  MM-H2      4,099,967 ns         1.8x
+  MM-P2      4,204,480 ns         1.9x
+  MM-O2      4,246,288 ns         1.9x
+  MM-E2      4,303,180 ns         1.9x << WORST
 
-  Cross-Feature Op (Sync -- SharedPrefs) -- all values in ns
+  E2E App Startup (DataStore I/O) -- all values in ns
   ------------------------------------------
-  MM-M           118,632 ns         == << BEST
-  MM-D           121,308 ns         1.0x
-  MM-N           138,960 ns         1.2x
-  MM-H           178,332 ns         1.5x
-  MM-K           184,837 ns         1.6x
-  MM-Q           197,517 ns         1.7x
-  MM-O           198,285 ns         1.7x
-  MM-P           201,617 ns         1.7x
-  MM-L           202,561 ns         1.7x
-  MM-O2          203,678 ns         1.7x
-  MM-Q2          204,934 ns         1.7x
-  MM-P2          206,194 ns         << WORST
+  MM-Q2        461,194 ns           == << BEST
+  MM-D        576,340 ns         1.2x
+  MM-P        596,728 ns         1.3x
+  MM-O        620,375 ns         1.3x
+  MM-Q        625,355 ns         1.4x
+  MM-G        632,793 ns         1.4x
+  MM-O2        653,368 ns         1.4x
+  MM-E2        655,760 ns         1.4x
+  MM-P2        685,464 ns         1.5x
+  MM-N        743,633 ns         1.6x
+  MM-J        855,933 ns         1.9x
+  MM-I        866,554 ns         1.9x
+  MM-H        884,830 ns         1.9x
+  MM-H2        901,610 ns         2.0x
+  MM-M        959,668 ns         2.1x
+  MM-L        965,172 ns         2.1x
+  MM-K        976,706 ns         2.1x << WORST
 
-  Cross-Feature Op (Sync -- Fake Storage) -- all values in ns
+  Stress: Init/Shutdown Cycle -- all values in ns
   ------------------------------------------
-  MM-H           138,733 ns         == << BEST
-  MM-K           164,114 ns         1.2x
-  MM-Q2          170,040 ns         1.2x
-  MM-O           180,156 ns         1.3x
-  MM-D           180,177 ns         1.3x
-  MM-Q           180,617 ns         1.3x
-  MM-P2          181,187 ns         1.3x
-  MM-P           181,946 ns         1.3x
-  MM-O2          182,189 ns         1.3x
-  MM-M           184,586 ns         1.3x
-  MM-L           184,649 ns         1.3x
-  MM-N           187,445 ns         << WORST
+  MM-Q            336 ns           == << BEST
+  MM-P            403 ns         1.2x
+  MM-O            471 ns         1.4x
+  MM-P2            624 ns         1.9x
+  MM-G            630 ns         1.9x
+  MM-D            634 ns         1.9x
+  MM-Q2            660 ns         2.0x
+  MM-O2            690 ns         2.1x
+  MM-E2          4,249 ns        12.7x
+  MM-N         64,936 ns       193.3x
+  MM-H2         96,324 ns       286.8x
+  MM-H        125,813 ns       374.6x
+  MM-I        126,637 ns       377.0x
+  MM-J        136,078 ns       405.1x
+  MM-M        150,806 ns       449.0x
+  MM-L        150,998 ns       449.5x
+  MM-K      1,216,482 ns      3621.7x << WORST
 
-  End-to-end startup (init + warm get) -- all values in ns
+  Stress: Concurrent Resolution -- all values in ns
   ------------------------------------------
-  MM-E2          731,928 ns         == << BEST
-  MM-O           743,181 ns         1.0x
-  MM-D           765,577 ns         1.0x
-  MM-G           772,136 ns         1.1x
-  MM-P2          774,391 ns         1.1x
-  MM-O2          784,154 ns         1.1x
-  MM-P           798,224 ns         1.1x
-  MM-Q2          815,261 ns         1.1x
-  MM-Q           828,332 ns         1.1x
-  MM-H           954,851 ns         1.3x
-  MM-J           978,930 ns         1.3x
-  MM-N           986,669 ns         1.3x
-  MM-I         1,015,116 ns         1.4x
-  MM-K         1,058,328 ns         1.4x
-  MM-L         1,157,636 ns         1.6x
-  MM-M         1,208,724 ns         << WORST
+  MM-Q        436,265 ns           == << BEST
+  MM-G        451,403 ns         1.0x
+  MM-O        460,954 ns         1.1x
+  MM-I        462,566 ns         1.1x
+  MM-K        468,689 ns         1.1x
+  MM-J        468,985 ns         1.1x
+  MM-E2        469,917 ns         1.1x
+  MM-H        472,975 ns         1.1x
+  MM-D        493,887 ns         1.1x
+  MM-H2        504,907 ns         1.2x
+  MM-N        506,509 ns         1.2x
+  MM-P        511,932 ns         1.2x
+  MM-O2        514,073 ns         1.2x
+  MM-P2        522,422 ns         1.2x
+  MM-Q2        529,347 ns         1.2x
+  MM-M        557,188 ns         1.3x
+  MM-L        565,365 ns         1.3x << WORST
 
-  Stress: concurrent N threads -- all values in ns
+  Stress: Resolve All (cached) -- all values in ns
   ------------------------------------------
-  MM-D           474,293 ns         == << BEST
-  MM-H           476,323 ns         1.0x
-  MM-G           485,668 ns         1.0x
-  MM-Q2          487,815 ns         1.0x
-  MM-I           491,933 ns         1.0x
-  MM-O           492,051 ns         1.0x
-  MM-K           492,077 ns         1.0x
-  MM-E2          494,316 ns         1.0x
-  MM-P2          496,632 ns         1.0x
-  MM-J           498,326 ns         1.1x
-  MM-Q           498,641 ns         1.1x
-  MM-O2          514,496 ns         1.1x
-  MM-P           522,027 ns         1.1x
-  MM-M           581,947 ns         1.2x
-  MM-N           673,124 ns         1.4x
-  MM-L           690,719 ns         << WORST
+  MM-G           85.3 ns           == << BEST
+  MM-D           86.2 ns         1.0x
+  MM-O           87.0 ns         1.0x
+  MM-Q           87.8 ns         1.0x
+  MM-P            176 ns         2.1x
+  MM-J            192 ns         2.2x
+  MM-K            193 ns         2.3x
+  MM-E2            231 ns         2.7x
+  MM-I            263 ns         3.1x
+  MM-H            263 ns         3.1x
+  MM-O2            301 ns         3.5x
+  MM-Q2            319 ns         3.7x
+  MM-P2            421 ns         4.9x
+  MM-H2            681 ns         8.0x
+  MM-L          5,803 ns        68.0x
+  MM-N          5,977 ns        70.1x
+  MM-M          6,154 ns        72.1x << WORST
 
-  Stress: incremental fan-out -- all values in ns
+  Stress: Selective Init -- all values in ns
   ------------------------------------------
-  MM-Q             1,021 ns         == << BEST
-  MM-O             1,141 ns         1.1x
-  MM-P             1,706 ns         1.7x
-  MM-Q2            2,338 ns         2.3x
-  MM-O2            2,368 ns         2.3x
-  MM-D             2,435 ns         2.4x
-  MM-G             2,453 ns         2.4x
-  MM-P2            2,846 ns         2.8x
-  MM-E2           13,282 ns         13.0x
-  MM-I           118,267 ns         115.8x
-  MM-N           119,918 ns         117.5x
-  MM-H           124,513 ns         122.0x
-  MM-J           124,588 ns         122.0x
-  MM-L           190,878 ns         187.0x
-  MM-M           221,009 ns         216.5x
-  MM-K           262,931 ns         << WORST
+  MM-P            564 ns           == << BEST
+  MM-Q            616 ns         1.1x
+  MM-D            681 ns         1.2x
+  MM-G            706 ns         1.3x
+  MM-O            728 ns         1.3x
+  MM-P2            969 ns         1.7x
+  MM-Q2            992 ns         1.8x
+  MM-O2          1,088 ns         1.9x
+  MM-E2          5,343 ns         9.5x
+  MM-N         67,286 ns       119.3x
+  MM-H        126,101 ns       223.5x
+  MM-J        133,982 ns       237.5x
+  MM-I        135,635 ns       240.4x
+  MM-H2        138,509 ns       245.5x
+  MM-M        153,666 ns       272.4x
+  MM-L        170,466 ns       302.2x
+  MM-K        640,543 ns      1135.4x << WORST
 
-  Stress: init/shutdown loop -- all values in ns
+  Stress: Re-Init -- all values in ns
   ------------------------------------------
-  MM-P               497 ns         == << BEST
-  MM-Q               518 ns         1.0x
-  MM-O               584 ns         1.2x
-  MM-G               659 ns         1.3x
-  MM-D               708 ns         1.4x
-  MM-O2              843 ns         1.7x
-  MM-Q2              959 ns         1.9x
-  MM-P2              970 ns         2.0x
-  MM-E2            4,422 ns         8.9x
-  MM-N            72,150 ns         145.2x
-  MM-J           123,997 ns         249.6x
-  MM-I           124,323 ns         250.3x
-  MM-H           136,410 ns         274.6x
-  MM-M           165,319 ns         332.8x
-  MM-L           183,034 ns         368.5x
-  MM-K           352,897 ns         << WORST
+  MM-Q          1,800 ns           == << BEST
+  MM-O          2,019 ns         1.1x
+  MM-Q2          2,379 ns         1.3x
+  MM-P          2,398 ns         1.3x
+  MM-O2          2,524 ns         1.4x
+  MM-P2          2,946 ns         1.6x
+  MM-D          4,150 ns         2.3x
+  MM-G          4,311 ns         2.4x
+  MM-E2         16,497 ns         9.2x
+  MM-N        183,311 ns       101.8x
+  MM-H2        199,414 ns       110.8x
+  MM-H        279,199 ns       155.1x
+  MM-I        288,438 ns       160.2x
+  MM-J        292,597 ns       162.5x
+  MM-L        420,783 ns       233.8x
+  MM-M        430,874 ns       239.4x
+  MM-K        678,515 ns       376.9x << WORST
 
-  Stress: re-init loop -- all values in ns
+  Stress: Incremental Build -- all values in ns
   ------------------------------------------
-  MM-Q             1,939 ns         == << BEST
-  MM-O             2,220 ns         1.1x
-  MM-O2            2,521 ns         1.3x
-  MM-Q2            2,866 ns         1.5x
-  MM-P             3,025 ns         1.6x
-  MM-P2            3,160 ns         1.6x
-  MM-G             4,620 ns         2.4x
-  MM-D             4,636 ns         2.4x
-  MM-E2           16,136 ns         8.3x
-  MM-N           216,153 ns         111.5x
-  MM-I           270,261 ns         139.4x
-  MM-H           291,735 ns         150.5x
-  MM-J           300,016 ns         154.7x
-  MM-M           458,985 ns         236.7x
-  MM-L           471,974 ns         243.4x
-  MM-K           496,327 ns         << WORST
-
-  Stress: resolveAll services -- all values in ns
-  ------------------------------------------
-  MM-D                64 ns         == << BEST
-  MM-G                65 ns         1.0x
-  MM-Q                85 ns         1.3x
-  MM-O               109 ns         1.7x
-  MM-H               183 ns         2.8x
-  MM-I               189 ns         2.9x
-  MM-J               190 ns         2.9x
-  MM-E2              198 ns         3.1x
-  MM-K               199 ns         3.1x
-  MM-P               298 ns         4.6x
-  MM-Q2              388 ns         6.0x
-  MM-O2              388 ns         6.0x
-  MM-P2              620 ns         9.6x
-  MM-L             5,739 ns         89.1x
-  MM-N             6,266 ns         97.3x
-  MM-M             6,392 ns         << WORST
-
-  Stress: selective resolve -- all values in ns
-  ------------------------------------------
-  MM-P               527 ns         == << BEST
-  MM-Q               601 ns         1.1x
-  MM-O               690 ns         1.3x
-  MM-D               694 ns         1.3x
-  MM-G               709 ns         1.3x
-  MM-Q2            1,019 ns         1.9x
-  MM-P2            1,085 ns         2.1x
-  MM-O2            1,112 ns         2.1x
-  MM-E2            5,460 ns         10.4x
-  MM-N            69,792 ns         132.5x
-  MM-I           131,499 ns         249.7x
-  MM-J           134,516 ns         255.4x
-  MM-H           135,400 ns         257.1x
-  MM-M           167,191 ns         317.4x
-  MM-L           197,861 ns         375.7x
-  MM-K           298,145 ns         << WORST
+  MM-O            926 ns           == << BEST
+  MM-Q          1,124 ns         1.2x
+  MM-P          1,693 ns         1.8x
+  MM-Q2          2,033 ns         2.2x
+  MM-O2          2,288 ns         2.5x
+  MM-P2          2,296 ns         2.5x
+  MM-D          2,356 ns         2.5x
+  MM-G          2,414 ns         2.6x
+  MM-E2         13,415 ns        14.5x
+  MM-N        110,322 ns       119.2x
+  MM-I        126,969 ns       137.1x
+  MM-H        133,919 ns       144.7x
+  MM-H2        136,236 ns       147.2x
+  MM-J        137,056 ns       148.0x
+  MM-M        204,574 ns       221.0x
+  MM-L        210,930 ns       227.8x
+  MM-K        247,485 ns       267.3x << WORST
 
 ====================================================================================================
 
-  MONOLITHIC BENCHMARKS (DaggerB, DaggerC, Koin, Hybrid)
+  MONOLITHIC BENCHMARKS (4 patrones: Dagger B, Dagger C, Koin, Hybrid)
 
-  Init Cold (full graph) -- all values in ns
+  Init Cold -- all values in ns
   ------------------------------------------
-  MM-daggerB       4,794 ns         == << BEST
-  MM-daggerC       5,700 ns         1.2x
-  MM-koin         73,930 ns         << WORST
+  Dagger B              4,919 ns           == << BEST
+  Dagger C              5,809 ns         1.2x
+  Hybrid               60,821 ns        12.4x
+  Koin                 75,912 ns        15.4x << WORST
 
   Resolve First -- all values in ns
   ------------------------------------------
-  MM-daggerB           9 ns         == << BEST
-  MM-daggerC          47 ns         5.0x
-  MM-koin            912 ns         << WORST
+  Hybrid                  2.7 ns           == << BEST
+  Dagger B               15.0 ns         5.5x
+  Dagger C               39.1 ns        14.3x
+  Koin                    912 ns       334.2x << WORST
+
+  Resolve Cached (bridge) -- all values in ns
+  ------------------------------------------
+  Hybrid                  2.8 ns           == (solo Hybrid)
+
+  Lazy Init - Cascade -- all values in ns
+  ------------------------------------------
+  Dagger B              3,224 ns           == << BEST
+  Dagger C              3,563 ns         1.1x
+  Koin                 31,827 ns         9.9x << WORST
+
+  Cross-Feature Op -- all values in ns
+  ------------------------------------------
+  Hybrid            3,428,718 ns           == << BEST
+  Dagger C          4,176,516 ns         1.2x
+  Dagger B          4,178,982 ns         1.2x
+  Koin              4,193,235 ns         1.2x << WORST
 
 ====================================================================================================
+CONCLUSIONS
 
-DATA SOURCES:
-  - 01-DiBenchmark.json:                        28 entries (monolithic, unchanged code)
-  - 02a/b/c-MultiModule-*.json:                 162 entries (D/G/L/M/N/O/P/Q/O2/P2/Q2, unchanged code)
-  - 02-final-MultiModule-E2-H-I-J-K.json:        66 entries (E2/H/I/J/K, post-exception-hierarchy)
-  - 03-ScaleBenchmark.json:                     37 entries (synthetic harness, unchanged code)
-  - AB-A-pre-changes-H.json / AB-B-post-changes-H.json: A/B reference for Pattern H
+Multi-module init cold ranking:
+  MM-Q: 974 ns | MM-O: 1,216 ns | MM-Q2: 1,297 ns | MM-O2: 1,346 ns | MM-P2: 1,645 ns | MM-P: 1,693 ns | MM-D: 2,288 ns | MM-G: 2,394 ns | MM-E2: 7,739 ns | MM-N: 103,521 ns | MM-H2: 105,823 ns | MM-I: 128,430 ns | MM-H: 133,282 ns | MM-J: 141,339 ns | MM-L: 197,385 ns | MM-M: 209,002 ns | MM-K: 225,764 ns
+
+G vs D: 1.0x (G advantage: DaggerXxxComponent stays internal)
+H vs G: 55.7x (H advantage: zero central editing, each feature self-registers)
+I vs H: 1.0x (I advantage: zero DI framework -- no Dagger, no KSP)
+J vs H: 1.1x (J advantage: modern KSP, less boilerplate, KMP-ready)
+K vs H: 1.7x (K advantage: R8/ProGuard robustness via AndroidManifest metadata)
+L vs H: 1.5x (L advantage: Koin eager modules vs Resolver+Dagger)
+M vs L: 1.1x (M advantage: lazy loadModules vs eager)
+N vs L: 0.5x (N advantage: sweet-spi vs java.util.ServiceLoader)
+O vs H: 0.0x (O advantage: Metro compile-time vs runtime DI)
+P vs J: 0.0x (P advantage: kotlin-inject-anvil vs kotlin-inject+Resolver)
+Q vs H: 0.0x (Q advantage: Hilt-style Dagger @Module vs Resolver+Dagger @Component)
+Q vs O: 0.8x (Q=Dagger vs O=Metro — same compile-time approach, different codegen)
+
+CrossFeatureOp note: values ~1.1-1.7M ns for multi-module due to Storage using
+DataStore (real disk I/O via suspend + runBlocking in sync.sync()). Monolithic
+patterns (DiBenchmark) remain ~91-126K ns because impl-common-d-c still uses
+in-memory storage (no DataStore).
+
+Monolithic init cold ranking:
+  Dagger B: 4,919 ns | Dagger C: 5,809 ns | Hybrid: 60,821 ns | Koin: 75,912 ns

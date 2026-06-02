@@ -277,6 +277,14 @@ de `MultiModuleSdkP2.get()`. **Cero cambios en wiring, +1 rama en facade.**
 - Init lento (~86K ns) -- comparable a N
 - Mantener Resolver propio
 
+**Variante H2 (lazy-factory):** mismo descubrimiento que H (ServiceLoader/sweet-spi + Dagger),
+pero el Resolver despacha en modo lazy puro registrando una factory por servicio y delegando
+la identidad del singleton al `@Scope` de Dagger. Su ventaja es **condicional** -- gana
+(~4,2× mas rapido) solo cuando un provider multi-servicio con servicios caros se consume
+parcialmente; en el grafo real del demo es una ligera perdida (~+5%), donde H queda mas simple
+y marginalmente mas rapido. Mismo perfil de facade inmutable, thread-safety y madurez que H.
+Ver `docs/pattern-h2-benchmark-report.md`.
+
 ### Futuro: Pattern O2 (Metro Lazy)
 
 **Cuando Metro alcance v1.0+:**
@@ -291,6 +299,8 @@ de `MultiModuleSdkP2.get()`. **Cero cambios en wiring, +1 rama en facade.**
 ---
 
 ## 5. Evidencia de Benchmarks
+
+(Números: run coherente 2026-06-03, S22 Ultra — ver benchmark-summary-s22-ultra.txt.)
 
 Comparacion directa de los 4 candidatos en los 11 criterios (S22 Ultra, 2026-04-19):
 

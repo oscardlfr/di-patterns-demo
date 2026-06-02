@@ -1,6 +1,6 @@
 # DI Patterns Demo
 
-21 patrones de inyeccion de dependencias para SDKs modulares: 5 monoliticos + 16 multi-modulo
+22 patrones de inyeccion de dependencias para SDKs modulares: 5 monoliticos + 17 multi-modulo
 (Android-only y KMP-compatible). Frameworks: Dagger, Koin, Metro, kotlin-inject-anvil, sweet-spi.
 500+ tests con benchmarks Jetpack Benchmark en Samsung Galaxy S22 Ultra (Android 16).
 Documentacion analitica en espanol.
@@ -36,6 +36,7 @@ sdk/
   wiring-e2/              -> Pattern E2 multi-modulo: AutoProvisionRegistry + DFS lazy
   wiring-g/               -> Pattern G multi-modulo: Factory Functions (Components internal)
   wiring-h/               -> Pattern H multi-modulo: Auto-Discovery FeatureProviders (DFS resolver)
+  wiring-h2/              -> Pattern H2 multi-modulo: lazy-factory por servicio (singleton delegado al @Scope de Dagger)
   wiring-i/               -> Pattern I multi-modulo: Pure Resolver (zero DI framework)
   wiring-j/               -> Pattern J multi-modulo: kotlin-inject (KSP, genera Kotlin)
   wiring-k/               -> Pattern K multi-modulo: AndroidManifest Discovery (Firebase-style)
@@ -59,12 +60,12 @@ sample-dagger-c/    -> Consumidor de DaggerCSdk
 sample-hybrid/      -> KoinSdk + puente Dagger 2
 sample-multimodule/ -> Consumidor de MultiModuleSdkH (Pattern H, provision interfaces)
 
-benchmark/          -> 630 tests (31 monoliticos + 192 multi-modulo + 67 scale + 128 memory + 212 stress)
-                       + 52 unit tests JVM en di-contracts (jerarquia de excepciones del Resolver)
+benchmark/          -> 630+ tests (incluye H2: suite simetrica + H2ComparisonBenchmark eager/lazy)
+                       + 62 unit tests JVM en di-contracts (jerarquia de excepciones del Resolver + modo lazy)
 
 docs/               -> Documentacion tecnica (espanol)
   monolithic/       -> Patrones monoliticos (A, B, C, Koin, Hybrid)
-  multimodule/      -> Patrones multi-modulo (16 patrones)
+  multimodule/      -> Patrones multi-modulo (17 patrones)
     android/        -> Android-only (D, E2, G, H, I, K, Q, Q2)
     kmp/            -> KMP-compatible (N, O, O2, P, P2)
     partial-kmp/    -> Partial KMP (J, L, M)
@@ -95,16 +96,16 @@ Los feature-impl contienen sus propias `Default*Service` internamente (sin depen
 
 ## API del consumidor
 
-### Multi-modulo lazy: API uniforme (16 patrones)
+### Multi-modulo lazy: API uniforme (17 patrones)
 
-Los 16 patrones multi-modulo lazy implementan la misma interfaz
+Los 17 patrones multi-modulo lazy implementan la misma interfaz
 `MultiModuleSdkApi` -- consumo identico, solo cambia el `object` de wiring
 que importas. Sin enum de features, sin set de modulos, sin parametros
 de subset: la app declara `runtimeOnly` los `feature-X-impl` que necesita
 y el wiring descubre lo que esta en classpath.
 
 ```kotlin
-// Mismo codigo para D, E2, G, H, I, J, K, L, M, N, O, O2, P, P2, Q, Q2.
+// Mismo codigo para D, E2, G, H, H2, I, J, K, L, M, N, O, O2, P, P2, Q, Q2.
 MultiModuleSdkH.init(context, SdkConfig(debug = true))
 val auth: AuthApi = MultiModuleSdkH.get()
 val sync: SyncApi = MultiModuleSdkH.get()
@@ -120,6 +121,7 @@ patron elegido:
 | E2 | `MultiModuleSdkE2`       | `:sdk:wiring-e2`  | AutoServiceRegistry DFS |
 | G  | `MultiModuleSdkG`        | `:sdk:wiring-g`   | factory functions per feature |
 | H  | `MultiModuleSdkH`        | `:sdk:wiring-h`   | ServiceLoader + Dagger |
+| H2 | `MultiModuleSdkH2`       | `:sdk:wiring-h2`  | ServiceLoader + Dagger, lazy-factory por servicio (singleton al @Scope) |
 | I  | `MultiModuleSdkI`        | `:sdk:wiring-i`   | ServiceLoader + Pure (zero DI) |
 | J  | `MultiModuleSdkJ`        | `:sdk:wiring-j`   | ServiceLoader + kotlin-inject |
 | K  | `MultiModuleSdkK`        | `:sdk:wiring-k`   | AndroidManifest meta-data |
@@ -275,7 +277,7 @@ discovery automatica.
   El wiring las llama desde sus `ensureXxx()`. `DaggerXxxComponent` queda
   `internal` al feature — el wiring nunca importa builders Dagger.
 
-### Multi-modulo lazy con FeatureProvider + Resolver DFS (4 patrones)
+### Multi-modulo lazy con FeatureProvider + Resolver DFS (5 patrones)
 
 Discovery via `ServiceLoader`/AndroidManifest, resolucion via
 `Resolver` con DFS lazy reentrante. Wiring inmutable: anadir features no
@@ -286,7 +288,19 @@ detectados con `CircularDependencyException` en el primer `get()`
 
 - **H** (`MultiModuleSdkH`) — `flavor = DAGGER`. Cada feature trae su
   propio `@Component` Dagger **internal** dentro de `build()`.
-  ServiceLoader filtra por flavor, Resolver resuelve.
+  ServiceLoader filtra por flavor, Resolver resuelve. Lazy a nivel de
+  **provider**: `build()` materializa todos los servicios del provider de golpe.
+- **H2** (`MultiModuleSdkH2`) — hermano lazy-factory de H. Mismo descubrimiento
+  y mismos providers DAGGER, pero el `Resolver` corre en modo `lazyServices`:
+  cada provider aporta **una factory por servicio** (`buildLazy()`) y el Resolver
+  **despacha sin memoizar** — la identidad del singleton la posee el `@Scope`
+  de Dagger (`@EncScope` DoubleCheck), no el Resolver. Lazy a nivel de
+  **servicio**: pedir `Encryption` no construye `Hash`. Distinto de O2/P2/Q2
+  (que delegan via `Lazy<T>` en el punto de inyeccion): H2 delega en la frontera
+  del Resolver. Ventaja **condicional** — 4× mas rapido cuando difiere servicios
+  caros de un provider multi-servicio consumido parcialmente, ligera perdida
+  cuando los servicios son triviales o se consumen todos
+  (ver [reporte H2](docs/pattern-h2-benchmark-report.md)).
 - **I** (`MultiModuleSdkI`) — `flavor = PURE`. `build()` construye con
   constructores Kotlin manuales. Cero framework DI a nivel de feature
   (zero codegen, zero KSP, builds mas rapidos). Sin compile-time safety
@@ -319,7 +333,7 @@ via ServiceLoader o sweet-spi.
   `koinApplication.modules(...)`. JVM-only por ServiceLoader.
 - **M** (`MultiModuleSdkM`) — igual que L pero `koin.loadModules()`
   **lazy** a medida que se piden los servicios. Mas overhead runtime,
-  menor coste init. Peor performer global de los 16 multimodule
+  menor coste init. Peor performer global de los 17 multimodule
   segun benchmarks.
 - **N** (`MultiModuleSdkN`) — `sweet-spi` (KSP-based replacement de
   ServiceLoader) + Koin. **Full KMP** (24 targets). Mismo modelo
@@ -415,11 +429,12 @@ Resultados en `benchmark/build/outputs/connected_android_test_additional_output/
 | [Patrones monoliticos](docs/monolithic/patterns-overview.md) | A (educativo), B, C, Koin, Hybrid — codigo, pros/contras |
 | [Benchmarks monoliticos](docs/monolithic/benchmark-results.md) | DiBenchmark: 19 tests en S22 Ultra |
 | **Multi-modulo** | |
-| [Patrones multi-modulo](docs/multimodule/patterns-overview.md) | 16 patrones multi-modulo — codigo, pros/contras |
+| [Patrones multi-modulo](docs/multimodule/patterns-overview.md) | 17 patrones multi-modulo — codigo, pros/contras |
 | [Android-only](docs/multimodule/android/patterns-overview.md) | D, E2, G, H, I, K, Q, Q2 — Dagger/ServiceLoader/Manifest |
 | [KMP-compatible](docs/multimodule/kmp/patterns-overview.md) | N, O, O2, P, P2 — sweet-spi+Koin/Metro/kotlin-inject-anvil |
 | [Partial KMP](docs/multimodule/partial-kmp/patterns-overview.md) | J, L, M — kotlin-inject/Koin + ServiceLoader |
 | [Benchmarks multi-modulo](docs/multimodule/benchmark-results.md) | 144 benchmarks + 253 stress/memory tests en S22 Ultra |
+| [Reporte Pattern H2](docs/pattern-h2-benchmark-report.md) | Lazy-factory por servicio + delegacion de singleton al @Scope; comparativa eager/lazy en S22 Ultra |
 | [Arquitectura api/impl](docs/multimodule/api-impl-architecture.md) | Separacion Gradle, provision interfaces (17 variantes de wiring) |
 | **Compartidos** | |
 | [Requisitos](docs/shared/requirements.md) | 11 requisitos (incluye criterio bidimensional auto-registro grafo + facade inmutable), cumplimiento por patron |

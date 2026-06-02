@@ -1,7 +1,13 @@
 # Benchmark Results -- KMP-Compatible Patterns
 
+> **Números:** run coherente 2026-06-03 (S22 Ultra, mediana de `timeNs`, `profiling.mode=None`). Fuente canónica con los 17 patrones: [`benchmark-summary-s22-ultra.txt`](../../benchmark-summary-s22-ultra.txt).
+
 Resultados de benchmarks Microbenchmark (Jetpack Benchmark) para los 5 patrones
 KMP-compatible: N, O, O2, P y P2.
+
+> Nota: existe un patron adicional **H2** (hermano lazy-factory de H), pero es
+> Android-only + Dagger, por lo que no aparece en estas tablas KMP. Ver
+> [android/benchmark-results.md](../android/benchmark-results.md).
 
 ---
 
@@ -24,7 +30,7 @@ Tiempo de la primera llamada a `init(context, config)` desde estado completament
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 96,719 ns | 723 ns | 1,412 ns | 785 ns | 1,722 ns |
+| 103,521 ns | 1,216 ns | 1,346 ns | 1,693 ns | 1,645 ns |
 
 **Analisis:** O (Metro) es el mas rapido con 723 ns -- el compiler plugin genera
 codigo directo sin reflexion, maps ni locks. P (kotlin-inject-anvil) es cercano
@@ -42,7 +48,7 @@ Tiempo de la primera resolucion de un servicio ya construido (cache hit).
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 1,038 ns | 5 ns | 7 ns | 0 ns | 5 ns |
+| 1,576 ns | 18.2 ns | 49.9 ns | 30.3 ns | 89.1 ns |
 
 **Analisis (post-refactor):** P (0 ns), O/P2 (5 ns), O2 (7 ns) caen a valores
 indistinguibles de cero -- el JIT aplica dead-code-elimination post-warmup tras la
@@ -56,7 +62,7 @@ Tiempo de inicializar una feature sin dependencias cruzadas (e.g. Analytics).
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 4,331 ns | 191 ns | 282 ns | 222 ns | 348 ns |
+| 6,616 ns | 229 ns | 392 ns | 338 ns | 447 ns |
 
 **Analisis (post-refactor):** O (191 ns) y P (222 ns) ahora lideran -- los
 singletons ya estan materializados en init, el acceso es directo. O2 (282 ns) y
@@ -70,7 +76,7 @@ Tiempo de inicializar Sync (cadena: Core -> Enc -> Auth + Storage -> Sync).
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 27,080 ns | 367 ns | 591 ns | 488 ns | 919 ns |
+| 30,179 ns | 474 ns | 746 ns | 749 ns | 1,172 ns |
 
 **Analisis:** O (367 ns) lidera la cascada -- Metro resuelve toda la cadena en
 compilacion, el acceso es directo. O2 (591 ns) paga ~224 ns extra por materializar
@@ -84,7 +90,7 @@ Tiempo de una operacion cross-feature (Sync -> Auth + Storage + Encryption).
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 2.4M ns | 2.1M ns | 2.1M ns | 1.3M ns | 1.4M ns |
+| 4.0M ns | 4.1M ns | 4.2M ns | 3.6M ns | 4.2M ns |
 
 **Analisis:** CrossFeature mide trabajo real de negocio, no wiring. P y P2 lideran
 (1.3-1.4M ns). El resto (O/O2/N) esta en 2.1-2.4M ns. Las diferencias se deben
@@ -96,7 +102,7 @@ Tiempo end-to-end desde `init()` hasta la primera operacion cross-feature comple
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 710K ns | 538K ns | 341K ns | 534K ns | 552K ns |
+| 744K ns | 620K ns | 653K ns | 597K ns | 685K ns |
 
 **Analisis (post-refactor):** **O2 (341K ns) ahora lidera** -- logger singleton +
 lazy singletons permiten el E2E mas rapido. Reduccion masiva vs pre-refactor en
@@ -110,7 +116,7 @@ Tiempo de un ciclo `init() + shutdown()` sin resolver ningun servicio.
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 51,447 ns | 241 ns | 852 ns | 184 ns | 471 ns |
+| 64,936 ns | 471 ns | 690 ns | 403 ns | 624 ns |
 
 **Analisis:** **P (184 ns) lidera**, seguido de O (241 ns) -- shutdown solo
 nullifica el component/graph. O2 (852 ns) sube por el overhead del `withActive` en
@@ -124,7 +130,7 @@ Tiempo total de acceso concurrente desde multiples threads.
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 456K ns | 435K ns | 452K ns | 456K ns | 468K ns |
+| 507K ns | 461K ns | 514K ns | 512K ns | 522K ns |
 
 **Analisis (post-refactor):** Todos se comportan de forma similar (435K-468K ns).
 N bajo drasticamente de 784K a 456K (-42%) gracias al ReentrantReadWriteLock anadido
@@ -137,7 +143,7 @@ Tiempo de resolver todos los servicios desde cache.
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 6,307 ns | 108 ns | 273 ns | 146 ns | 380 ns |
+| 5,977 ns | 87.0 ns | 301 ns | 176 ns | 421 ns |
 
 **Analisis:** O (108 ns) es el mas rapido -- acceso directo a propiedades del grafo
 generado. P (146 ns) usa KSP generated code. O2 (273 ns) y P2 (380 ns) pagan el
@@ -150,7 +156,7 @@ Tiempo de `shutdown() + init()` completo (simulando hot restart).
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 178,294 ns | 1,120 ns | 2,408 ns | 1,528 ns | 2,951 ns |
+| 183,311 ns | 2,019 ns | 2,524 ns | 2,398 ns | 2,946 ns |
 
 **Analisis (post-refactor):** El logger singleton ahora beneficia a TODOS los
 patrones, no solo a los lazy:
@@ -171,7 +177,7 @@ Tiempo de init con estado parcial previo.
 
 | N | O | O2 | P | P2 |
 |--:|--:|---:|--:|---:|
-| 80,029 ns | 694 ns | 1,411 ns | 784 ns | 1,661 ns |
+| 110,322 ns | 926 ns | 2,288 ns | 1,693 ns | 2,296 ns |
 
 **Analisis:** Similar a Init Cold. Los patrones compile-time (O, O2, P, P2) no
 se benefician significativamente del estado previo -- el grafo se reconstruye

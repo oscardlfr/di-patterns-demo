@@ -112,7 +112,7 @@ el registro automaticamente via `@EagerInitialization`.
 
 - **Overhead Koin.** Init Cold = 69,636 ns -- 115x mas lento que Metro (603 ns).
 - **Resolve lento.** 5,855 ns por resolucion Koin vs 288 ns en Metro.
-- **Lazy noDeps lento.** 20,018 ns -- el peor de todos los 16 patrones.
+- **Lazy noDeps lento.** 20,018 ns -- el peor de todos los 17 patrones.
 - **Runtime errors.** Koin no valida el grafo completo en compilacion.
 
 ---

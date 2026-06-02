@@ -163,6 +163,14 @@ provisions on-demand con DFS recursivo. Cada feature usa Dagger internamente.
 - Re-init 77x mas lento que O2 (185,812 vs 2,408 ns)
 - Resolver propio = 105 lineas a mantener (compensado por facade inmutable)
 
+**Variante H2 (lazy-factory):** mismo descubrimiento ServiceLoader+Dagger que H, pero el
+Resolver despacha en modo lazy puro (`lazyServices = true`): registra una factory por
+servicio y delega la identidad del singleton al `@Scope` de Dagger. Su ventaja es
+**condicional** -- solo gana (~4,2× mas rapido) cuando un provider multi-servicio con
+servicios caros se consume parcialmente; en el grafo real del demo es una ligera perdida
+(~+5%), donde H queda mas simple y marginalmente mas rapido. Mismo perfil de auto-registro,
+facade inmutable, thread-safety y madurez que H. Ver `docs/pattern-h2-benchmark-report.md`.
+
 #### 3.3.2 Pattern I -- Pure Resolver (zero framework DI)
 
 | Criterio | Evaluacion |
@@ -434,6 +442,8 @@ el caso.
 ---
 
 ## 7. Benchmarks Detallados (Samsung Galaxy S22 Ultra, Jetpack Benchmark 1.4.0)
+
+(Números: run coherente 2026-06-03, S22 Ultra — ver benchmark-summary-s22-ultra.txt.)
 
 ### Todos los patrones comparados
 

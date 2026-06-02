@@ -1,7 +1,12 @@
 # Benchmark Results -- Android-Only Patterns
 
-Resultados de benchmarks Microbenchmark (Jetpack Benchmark) para los 8 patrones
-Android-only: D, E2, G, H, I, K, Q y Q2.
+> **Números:** run coherente 2026-06-03 (S22 Ultra, mediana de `timeNs`, `profiling.mode=None`). Fuente canónica con los 17 patrones: [`benchmark-summary-s22-ultra.txt`](../../benchmark-summary-s22-ultra.txt).
+
+Resultados de benchmarks Microbenchmark (Jetpack Benchmark) para los 9 patrones
+Android-only: D, E2, G, H, H2, I, K, Q y Q2.
+
+H2 es el hermano lazy-factory de H (Android-only + Dagger), por lo que aparece
+inmediatamente despues de H en todas las tablas.
 
 ---
 
@@ -22,9 +27,9 @@ Android-only: D, E2, G, H, I, K, Q y Q2.
 
 Tiempo de la primera llamada a `init(context, config)` desde estado completamente limpio.
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 1,456 ns | 7,665 ns | 1,524 ns | 104,591 ns | 109,328 ns | 250,403 ns | 1,112 ns | 1,307 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 2,288 ns | 7,739 ns | 2,394 ns | 133,282 ns | 105,823 ns | 128,430 ns | 225,764 ns | 974 ns | 1,297 ns |
 
 **Analisis:** Q es el mas rapido (1,112 ns) porque Dagger genera todo el wiring en
 compilacion -- `DaggerSdkComponent.factory().create()` solo instancia un objeto
@@ -40,9 +45,9 @@ misma sesion del dispositivo (variacion <2.5% en 5 mediciones de Pattern H).
 
 Tiempo de la primera resolucion de un servicio ya construido (cache hit).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 14 ns | 41 ns | 14 ns | 41 ns | 41 ns | 41 ns | 13 ns | 63 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 14.0 ns | 42.2 ns | 14.2 ns | 43.2 ns | 119 ns | 42.8 ns | 42.9 ns | 18.0 ns | 50.0 ns |
 
 **Analisis:** Q (13 ns) y D/G (14 ns) acceden directo al campo cacheado.
 Los patrones que pasan por el `Resolver` o `AutoServiceRegistry` (E2/H/I/J/K)
@@ -56,9 +61,9 @@ inlinea el helper privado**, asi que inlinear a mano no aporta nada.
 
 Tiempo de inicializar una feature sin dependencias cruzadas (e.g. Analytics).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 411 ns | 1,380 ns | 392 ns | 1,745 ns | 2,816 ns | 3,872 ns | 215 ns | 394 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 338 ns | 1,449 ns | 387 ns | 1,613 ns | 3,037 ns | 2,455 ns | 3,416 ns | 221 ns | 390 ns |
 
 **Analisis:** Q (184 ns) lidera tras el refactor -- los singletons ya estan
 materializados en init, `component.analytics()` es lookup directo. Q2 (312 ns)
@@ -72,9 +77,9 @@ discovery.
 
 Tiempo de inicializar Sync (cadena completa: Core -> Enc -> Auth + Storage -> Sync).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 840 ns | 5,171 ns | 1,051 ns | 6,829 ns | 3,370 ns | 5,672 ns | 455 ns | 796 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 1,285 ns | 4,549 ns | 1,371 ns | 7,794 ns | 6,950 ns | 4,326 ns | 6,636 ns | 415 ns | 729 ns |
 
 **Analisis:** Q (338 ns) y Q2 (589 ns) dominan la cascada porque Dagger ya tiene
 toda la cadena de dependencias resuelta en compilacion. No hay DFS runtime, no hay
@@ -86,9 +91,9 @@ lento que Q.
 
 Tiempo de una operacion que cruza multiples features (e.g. Sync que llama Auth, Storage, Encryption).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 2.2M ns | 1.9M ns | 2.0M ns | 1.2M ns | 1.9M ns | 1.2M ns | 1.2M ns | 1.8M ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 4.0M ns | 4.3M ns | 4.1M ns | 4.1M ns | 4.1M ns | 4.0M ns | 3.7M ns | 2.2M ns | 4.0M ns |
 
 **Analisis:** CrossFeature mide trabajo real de negocio, no wiring. Los tiempos
 son similares (1.2M-2.2M ns) porque la operacion esta dominada por la logica de
@@ -100,9 +105,9 @@ arquitectural.
 
 Tiempo end-to-end desde `init()` hasta la primera operacion cross-feature completada.
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 301K ns | 414K ns | 560K ns | 806K ns | 571K ns | 896K ns | 568K ns | 520K ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 576K ns | 656K ns | 633K ns | 885K ns | 902K ns | 867K ns | 977K ns | 625K ns | 461K ns |
 
 **Analisis (post-refactor):** **D (301K ns) tiene el E2E mas rapido** gracias al
 logger singleton que evita reconstruir en cada reinit (mejora -75% vs pre-refactor).
@@ -114,9 +119,9 @@ porque su init ya era rapido pero la op pos-init lo iguala con los demas. K
 
 Tiempo de un ciclo `init() + shutdown()` sin resolver ningun servicio.
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 365 ns | 4,991 ns | 375 ns | 84,346 ns | 116,821 ns | 194,035 ns | 278 ns | 565 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 634 ns | 4,249 ns | 630 ns | 125,813 ns | 96,324 ns | 126,637 ns | 1,216,482 ns | 336 ns | 660 ns |
 
 **Analisis:** Q (278 ns) ahora lidera, seguido de D (365 ns) y G (375 ns) -- solo
 crean y destruyen CoreComponent + acceso al logger singleton. Q2 (565 ns) paga el
@@ -127,9 +132,9 @@ overhead del `withActive` lambda. Los patrones con ServiceLoader (H, I) pagan
 
 Tiempo total de acceso concurrente desde multiples threads.
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 439K ns | 418K ns | 439K ns | 386K ns | 418K ns | 417K ns | 453K ns | 478K ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 494K ns | 470K ns | 451K ns | 473K ns | 505K ns | 463K ns | 469K ns | 436K ns | 529K ns |
 
 **Analisis:** Todos los patrones se comportan de forma similar bajo contention
 (386K-478K ns). H (386K ns) es el ganador tras el refactor -- menos GC pressure y
@@ -141,9 +146,9 @@ infraestructura DI.
 
 Tiempo de resolver todos los servicios desde cache (post-init).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 6 ns | 189 ns | 1 ns | 139 ns | 189 ns | 190 ns | 105 ns | 303 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 86.2 ns | 231 ns | 85.3 ns | 263 ns | 681 ns | 263 ns | 193 ns | 87.8 ns | 319 ns |
 
 **Analisis (post-refactor):** G (1 ns) y D (6 ns) dominan -- JIT DCE + acceso
 directo a campos + logger singleton = casi 0 coste. Q (105 ns) y H (139 ns) acceden
@@ -155,9 +160,9 @@ lambda por cada resolucion.
 
 Tiempo de `shutdown() + init()` completo (simulando hot restart).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 4,636 ns | 16,136 ns | 4,620 ns | 291,735 ns | 270,261 ns | 496,327 ns | 1,939 ns | 2,866 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 4,150 ns | 16,497 ns | 4,311 ns | 279,199 ns | 199,414 ns | 288,438 ns | 678,515 ns | 1,800 ns | 2,379 ns |
 
 **Analisis (post-refactor):** **Q (1,042 ns) es ahora el mas rapido**, seguido de
 G (2,275 ns), Q2 (2,496 ns) y D (2,540 ns). El refactor del logger singleton
@@ -170,9 +175,9 @@ los patterns no-ServiceLoader (D: 36K→2.5K ns, -93%). Los patrones con Service
 
 Tiempo de init con estado parcial previo (simula anadir una feature a un SDK ya inicializado).
 
-| D | E2 | G | H | I | K | Q | Q2 |
-|--:|---:|--:|--:|--:|--:|--:|---:|
-| 1,396 ns | 7,136 ns | 1,417 ns | 85,365 ns | 114,296 ns | 196,640 ns | 639 ns | 1,395 ns |
+| D | E2 | G | H | H2 | I | K | Q | Q2 |
+|--:|---:|--:|--:|---:|--:|--:|--:|---:|
+| 2,356 ns | 13,415 ns | 2,414 ns | 133,919 ns | 136,236 ns | 126,969 ns | 247,485 ns | 1,124 ns | 2,033 ns |
 
 **Analisis:** Similar a Init Cold. Q (639 ns) lidera, seguido de Q2 (1,395 ns)
 y D/G (~1,400 ns). Los patrones con discovery runtime no se benefician

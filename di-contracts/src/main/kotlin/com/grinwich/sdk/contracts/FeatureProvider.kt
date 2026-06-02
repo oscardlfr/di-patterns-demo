@@ -61,6 +61,38 @@ abstract class FeatureProvider : FeatureContribution {
      * The returned map must contain exactly the keys declared in [services].
      */
     abstract fun build(resolver: Resolver): Map<Class<*>, Any>
+
+    /**
+     * Lazy variant of [build]: instead of materialized instances, returns a
+     * **per-service factory** that the [Resolver] invokes only when that
+     * specific service is first requested via `get()`.
+     *
+     * **Identity is the factory's responsibility, not the Resolver's.** In lazy
+     * mode the Resolver is a pure dispatcher — it does NOT memoize the factory's
+     * result, it calls through on every `get()`. So each factory must own its
+     * singleton semantics by delegating to a scope:
+     *  - Dagger `@Scope` binding (`{ component.encryption() }` — DoubleCheck),
+     *  - Koin `single` (`{ koin.get() }`),
+     *  - or a captured value (the default below wraps a single built instance).
+     *
+     * A factory that calls a raw constructor (`{ DefaultFooService() }`) returns
+     * a **fresh instance per `get()`** — that is intentional, the Resolver no
+     * longer imposes a singleton. The whole point of this mode (pattern H2) is to
+     * delegate the singleton lifecycle to the DI framework's scope.
+     *
+     * The default delegates to [build] and wraps each already-built instance in
+     * a constant lambda, so single-service providers — and any provider that
+     * does not override this — keep eager-equivalent semantics (one instance,
+     * captured). Multi-service providers (one `@Scope` component publishing
+     * several services) override this to defer each service to its own first
+     * access. Cross-provider dependencies are still resolved here (via
+     * `resolver.get`); only the provider's **own** services are deferred.
+     *
+     * Consumed solely by a [Resolver] created with `lazyServices = true`
+     * (pattern H2). Eager wirings (H/I/J/K) never call it.
+     */
+    open fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> =
+        build(resolver).mapValues { (_, instance) -> { instance } }
 }
 
 /**
@@ -110,12 +142,34 @@ class Resolver(
      * (the default) to register fakes without enumeration.
      */
     private val allowlist: ProviderAllowlist = ProviderAllowlist.OPEN,
+    /**
+     * When `true`, providers contribute **per-service factories** via
+     * [FeatureProvider.buildLazy] and the Resolver becomes a **pure lazy
+     * dispatcher**: it calls through the factory on every `get()` and does NOT
+     * memoize the result. Singleton identity is delegated to the factory's
+     * scope (Dagger `@Scope`, Koin `single`, or a captured value) — see
+     * [FeatureProvider.buildLazy]. This is pattern H2.
+     *
+     * When `false` (default), this is byte-for-byte the eager engine used by
+     * patterns H/I/J/K: each provider's `build()` map is materialized and cached
+     * in [resolvedServices], the Resolver owning the singleton. The flag adds no
+     * behavioural change on the eager path.
+     */
+    private val lazyServices: Boolean = false,
 ) {
 
     private val lock = Any()
     private val serviceIndex = HashMap<Class<*>, FeatureProvider>()
     private val built = java.util.Collections.newSetFromMap(ConcurrentHashMap<FeatureProvider, Boolean>())
     private val resolvedServices = ConcurrentHashMap<Class<*>, Any>()
+
+    /**
+     * Per-service factories registered in lazy mode ([lazyServices] = true).
+     * Populated by [ensureBuilt] from [FeatureProvider.buildLazy]; dispatched
+     * (not memoized) by [get] on every access — singleton identity is owned by
+     * the factory's scope. Empty and untouched on the eager path.
+     */
+    private val serviceFactories = ConcurrentHashMap<Class<*>, () -> Any>()
 
     /**
      * Providers whose `build()` is in progress on some thread. Populated when
@@ -191,6 +245,19 @@ class Resolver(
         resolvedServices[clazz]?.let { return castOrThrow(clazz, it) }
         val provider = serviceIndex[clazz] ?: throw NoProviderFoundException(clazz.simpleName)
         ensureBuilt(provider)
+        if (lazyServices) {
+            // Pure dispatch: ensureBuilt registered the provider's factories
+            // (and built the @Scope component once). Call through the factory —
+            // the Resolver does NOT memoize; identity is owned by the factory's
+            // scope. Siblings of a multi-service provider stay deferred because
+            // their factory is simply never invoked.
+            val factory = serviceFactories[clazz]
+                ?: throw ServiceNotAvailableException(
+                    serviceName = clazz.simpleName,
+                    providerName = provider::class.java.simpleName,
+                )
+            return castOrThrow(clazz, factory())
+        }
         val resolved = resolvedServices[clazz]
             ?: throw ServiceNotAvailableException(
                 serviceName = clazz.simpleName,
@@ -231,9 +298,20 @@ class Resolver(
             }
             buildingProviders.add(provider)
             try {
-                val map = provider.build(this)
-                for ((svc, inst) in map) {
-                    resolvedServices[svc] = inst
+                if (lazyServices) {
+                    // Register per-service factories; the @Scope component is
+                    // built once HERE (cheap), but each service is dispatched
+                    // lazily on its own get(). Cross-provider deps are resolved
+                    // eagerly inside buildLazy().
+                    val factories = provider.buildLazy(this)
+                    for ((svc, factory) in factories) {
+                        serviceFactories[svc] = factory
+                    }
+                } else {
+                    val map = provider.build(this)
+                    for ((svc, inst) in map) {
+                        resolvedServices[svc] = inst
+                    }
                 }
                 built.add(provider) // LAST — gate for other threads
                 if (!provider.persistent) nonPersistentBuiltCount.incrementAndGet()
@@ -290,6 +368,18 @@ class Resolver(
             built.retainAll(persistent.toHashSet())
             resolvedServices.clear()
             resolvedServices.putAll(toKeep)
+            // Lazy mode: persistent providers keep their per-service factories
+            // (parallel to toKeep above); everything else is dropped. No-op on
+            // the eager path, where serviceFactories is always empty.
+            if (serviceFactories.isNotEmpty()) {
+                val keptServices = persistent
+                    .filter { it in built }
+                    .flatMap { it.services }
+                    .toHashSet()
+                val factoriesToKeep = serviceFactories.filterKeys { it in keptServices }
+                serviceFactories.clear()
+                serviceFactories.putAll(factoriesToKeep)
+            }
             // Reset transient build state. `buildingProviders` only holds
             // entries while a thread is inside `ensureBuilt`; if `clear()` is
             // called concurrently with a build, the losing thread will drain

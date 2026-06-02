@@ -62,7 +62,7 @@ class PatternFilterRule : TestRule {
         /** Known pattern names from ALL_LAZY_SDKS + monolithic patterns. */
         private val KNOWN_PATTERNS = setOf(
             // Multi-module
-            "D", "E2", "G", "H", "I", "J", "K",
+            "D", "E2", "G", "H", "H2", "I", "J", "K",
             "L", "M", "N", "O", "P", "Q",
             "O2", "P2", "Q2",
             // Monolithic
