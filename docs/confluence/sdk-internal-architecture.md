@@ -35,9 +35,9 @@ literales del código.
 | Campo | Tipo | Propósito |
 |---|---|---|
 | `lock` | `Any` | Monitor para `synchronized()` |
-| `serviceIndex` | `HashMap<ServiceKey, FeatureProvider>` | Mapping `ServiceKey → provider que la publica`. Poblado por `register()` |
+| `serviceIndex` | `HashMap<Class<*>, FeatureProvider>` | Mapping `Class → provider que la publica`. Poblado por `register()` |
 | `built` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo build ya completó con éxito |
-| `resolvedServices` | `ConcurrentHashMap<ServiceKey, Any>` | Cache de instancias resueltas (modo eager). Fast-path de `get()` |
+| `resolvedServices` | `ConcurrentHashMap<Class<*>, Any>` | Cache de instancias resueltas (modo eager). Fast-path de `get()` |
 | `buildingProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo `build()` está en curso. Detector de ciclos |
 | `failedProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo último `build()` lanzó. Bloquea reintentos |
 | `persistentByClass` | `ConcurrentHashMap<KClass<out FeatureProvider>, FeatureProvider>` | Dedup O(1) de providers persistentes (logger, etc.) |
@@ -49,22 +49,23 @@ literales del código.
 abstract class FeatureProvider : FeatureContribution {
     abstract val flavor: Flavor
     override val persistent: Boolean = false
-    abstract val services: Map<ServiceKey, (Resolver) -> Any>
+    abstract val services: Map<Class<*>, (Resolver) -> Any>
 }
 ```
 
 - `services`: única fuente de verdad de lo que publica el provider. Mapea cada
-  `ServiceKey` (tipo de servicio + qualifier opcional) a un **constructor
-  por-servicio** invocado bajo demanda con el `Resolver`. Un solo miembro
-  reemplaza al antiguo triplete `services: Set` (claves) + `build()` (eager) +
-  `buildLazy()` (lazy). Las claves del map **son** los servicios publicados: el
-  emparejamiento clave→servicio es estructural, conocido en `register()` sin
-  construir nada (ya no hay un chequeo en runtime de que el map devuelto coincida
-  con un set declarado aparte).
-- `ServiceKey(type, qualifier = null)`: clave neutra. Un qualifier `null` es el
-  caso común; un tag no-nulo deja que varios providers publiquen el **mismo**
-  tipo, desambiguado en `resolver.get(type, qualifier)`. El helper infijo
-  `provides` mantiene terso el caso común:
+  `Class<*>` (tipo de servicio) a un **constructor por-servicio** invocado bajo
+  demanda con el `Resolver`. Un solo miembro reemplaza al antiguo triplete
+  `services: Set` (claves) + `build()` (eager) + `buildLazy()` (lazy). Las claves
+  del map **son** los servicios publicados: el emparejamiento clave→servicio es
+  estructural, conocido en `register()` sin construir nada (ya no hay un chequeo
+  en runtime de que el map devuelto coincida con un set declarado aparte).
+- La clave es un `Class<*>` plano: **un provider por tipo**, lookup por
+  identity-hash, cero allocation por resolución. El `Resolver` sólo expone
+  `get(clazz)` — no hay overload `get(clazz, qualifier)`. Publicar el **mismo**
+  tipo bajo varios tags es trabajo de la **variante qualifier**
+  (`QualifierResolver` / `ServiceKey`), deliberadamente fuera de este mainline
+  (ver §1.3.1). El helper infijo `provides` mantiene terso el caso común:
   `AuthApi::class.java provides { r -> DefaultAuthService(r.get(SdkLogger::class.java)) }`.
 - El **constructor por-servicio** construye la instancia. Las dependencias se
   solicitan llamando a `resolver.get(OtherService::class.java)` desde dentro del
@@ -82,6 +83,20 @@ el resultado (byte-equivalente al antiguo `build()`); en lazy (H2) registra los
 constructores y despacha cada uno en su propio primer `get()` sin memoizar — la
 identidad del singleton la posee el scope del constructor (un `@Scope` del
 framework, o un `SharedComponent` a nivel de provider).
+
+### 1.3.1 Variante qualifier (fuera del mainline)
+
+Cuando se necesita publicar el **mismo** tipo bajo varios tags, existe una
+variante separada en `di-contracts`: `QualifiedFeatureProvider` +
+`QualifierResolver`, con clave `ServiceKey(type, qualifier)` en vez de
+`Class<*>`. Un provider declara `services: Map<ServiceKey, (QualifierResolver) ->
+Any>` y la resolución es `get(type, qualifier)`, de modo que varios servicios del
+mismo tipo conviven en paralelo (p.ej. `get(StorageApi, "fake")` vs
+`get(StorageApi, "real")`); el override guard es por-`ServiceKey`. Se mantiene
+**deliberadamente aparte del mainline** para que las patrones comunes
+(H/I/J/K/H2/E2) no paguen ni la allocation de `ServiceKey` ni el hash estructural
+por `get()` — el coste exacto (`Class` vs `ServiceKey` en warm-resolve) lo aísla
+`QualifierBenchmark`.
 
 ### 1.4 SDK boundary y aislamiento real
 

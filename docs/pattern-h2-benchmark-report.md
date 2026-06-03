@@ -17,7 +17,7 @@
 
 ## 1. Tesis: que distingue H2 de H
 
-Ambos ejes comparten **el mismo** contrato: `services: Map<ServiceKey, (Resolver) -> Any>`
+Ambos ejes comparten **el mismo** contrato: `services: Map<Class<*>, (Resolver) -> Any>`
 (un constructor por servicio). Lo único que cambia es el **modo del Resolver**. En H
 (eager) el `Resolver` invoca cada constructor una vez al primer acceso y cachea el `Map`
 resultante de golpe. Si un provider expone varios servicios desde **un mismo componente con
@@ -163,7 +163,7 @@ no introduce cambio en la ruta eager — verificado por la bateria de tests unit
 |---|---|---|---|
 | Granularidad laziness | provider | **servicio** | binding |
 | Dueño del singleton | Resolver (cache) | **scope de Dagger (`@Scope`) / `SharedComponent`** | scope del framework |
-| Contrato | `services: Map<ServiceKey, (Resolver) -> Any>` | **idéntico** (mismo map) | binding del framework |
+| Contrato | `services: Map<Class<*>, (Resolver) -> Any>` | **idéntico** (mismo map) | binding del framework |
 | Mecanismo | Resolver invoca+cachea cada constructor | **Resolver despacha el constructor, no memoiza** | `Lazy<T>` en inyeccion |
 | Gana cuando | — | **multi-servicio + consumo parcial + servicios caros** | re-init frecuente |
 

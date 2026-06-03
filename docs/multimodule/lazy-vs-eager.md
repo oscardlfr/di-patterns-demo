@@ -66,13 +66,13 @@ DFS), y el eje lazy de H2 es **service-granular en la frontera del Resolver**:
 
 | Aspecto | H (eager) | H2 (lazy-factory) |
 |---------|-----------|--------------------|
-| **Contribucion** | `services: Map<ServiceKey, (Resolver) -> Any>` (constructor por-servicio) | **idéntico** — el mismo map; la contribución NO cambia entre ejes |
+| **Contribucion** | `services: Map<Class<*>, (Resolver) -> Any>` (constructor por-servicio) | **idéntico** — el mismo map; la contribución NO cambia entre ejes |
 | **Resolver** | invoca cada constructor 1 vez al primer acceso y **cachea**; el Resolver **posee** el singleton | despacha el constructor en cada `get()`; **no memoiza** |
 | **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) o un **`SharedComponent`** a nivel de provider |
 | **Granularidad** | provider (todos sus servicios de golpe) | **servicio** (cada uno a su propio `get()`) |
 | **Tracking** | `builtFeatureCount` (por-provider) | `builtFeatureCount` identico; la laziness por-servicio se prueba con contadores de construccion en `ResolverTest` |
 
-El contrato `services` es el **mismo** en ambos ejes (`Map<ServiceKey, (Resolver) -> Any>`):
+El contrato `services` es el **mismo** en ambos ejes (`Map<Class<*>, (Resolver) -> Any>`):
 lo único que cambia es el **modo del Resolver** (flag `lazyServices`). En H el
 Resolver invoca cada constructor una vez y cachea (es el dueño). En H2 despacha el
 constructor en cada `get()` sin memoizar: pedir `EncryptionApi` instancia

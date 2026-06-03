@@ -480,12 +480,12 @@ feature-auth:impl/
   internal interface AuthComponent : AuthProvisions { ... }
 
   // serviceClasses (Set) + build (Map eager) se colapsaron en UN solo map
-  // services: ServiceKey → constructor por-servicio. Las claves SON los servicios.
+  // services: Class → constructor por-servicio. Las claves SON los servicios.
   val authEntry = AutoServiceEntry(
     featureId = AuthFeatureId::class.java,
     dependencies = setOf(CoreFeatureId::class.java, EncFeatureId::class.java),
     services = mapOf(
-      ServiceKey(AuthApi::class.java) to { registry ->
+      AuthApi::class.java to { registry ->
         DaggerAuthComponent.builder()
           .core(registry.get(CoreCryptoApi::class.java))
           .enc(registry.get(EncryptionApi::class.java))
@@ -502,7 +502,7 @@ sdk-wiring/
 ```
 
 Cada constructor por-servicio se ejecuta dentro de `:impl` — accede a `DaggerAuthComponent`.
-El registry solo ve `Class<*>`/`ServiceKey` y lambdas. `sdk-wiring` nunca importa Components.
+El registry solo ve `Class<*>` y lambdas. `sdk-wiring` nunca importa Components.
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
@@ -716,9 +716,9 @@ cada provider declara sus dependencias implícitamente y el resolver las constru
 automáticamente. El wiring module es inmutable.
 
 **Diferenciador vs E2:** E2 usa `AutoServiceEntry`, cuyas **claves del map `services`**
-(`ServiceKey`) indexan Service -> Entry. H usa `FeatureProvider` con dependencias
+(`Class<*>`) indexan Service -> Entry. H usa `FeatureProvider` con dependencias
 implícitas dentro de los constructores por-servicio. Ambos comparten ahora la misma forma
-de contrato (`services: Map<ServiceKey, (...) -> Any>`); H tiene menos boilerplate (~8
+de contrato (`services: Map<Class<*>, (...) -> Any>`); H tiene menos boilerplate (~8
 líneas vs ~15 de E2) y zero `@Suppress("UNCHECKED_CAST")`. Ambos escalan a 50+ sin editar
 el facade.
 
