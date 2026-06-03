@@ -7,6 +7,7 @@ import com.grinwich.sdk.wiring.MultiModuleSdk
 import com.grinwich.sdk.wiring.e2.MultiModuleSdkE2
 import com.grinwich.sdk.wiring.g.MultiModuleSdkG
 import com.grinwich.sdk.wiring.h.MultiModuleSdkH
+import com.grinwich.sdk.wiring.h2.MultiModuleSdkH2
 import com.grinwich.sdk.wiring.i.MultiModuleSdkI
 import com.grinwich.sdk.wiring.j.MultiModuleSdkJ
 import com.grinwich.sdk.wiring.k.MultiModuleSdkK
@@ -42,6 +43,9 @@ val ALL_LAZY_SDKS: List<Pair<String, MultiModuleSdkApi>> = listOf(
     "O2" to MultiModuleSdkO2,
     "P2" to MultiModuleSdkP2,
     "Q2" to MultiModuleSdkQ2,
+    // H2 (index 16) — lazy-factory sibling of H. Appended at the END so the
+    // hardcoded ALL_LAZY_SDKS[0..15] indices in MultiModuleBenchmark stay valid.
+    "H2" to MultiModuleSdkH2,
 )
 
 /** Expected provision counts per pattern — used by MemoryBehaviorTest. */
@@ -72,6 +76,14 @@ data class SdkExpectedCounts(
  *   (only built when StorageProvider requests Context/SdkConfig).
  *   Max = 6 (Enc + Auth + Stor + Syn + Ana + Synthetic).
  *
+ * - **H2** (Resolver in lazy-factory mode): `builtFeatureCount` stays
+ *   PROVIDER-granular — a provider is counted once when its factories are
+ *   registered, regardless of how many of its services are materialized. So H2
+ *   reports identical counts to H here; the per-service win (Hash deferred when
+ *   only Encryption is requested) is service-granular and proven separately in
+ *   ResolverTest (construction counters) + the heavyPartial timing benchmark.
+ *   Max = 6.
+ *
  * - **L/M/N** (Koin + CreationTracker): tracks `mark()` calls. Observability's
  *   KoinProvider doesn't call `mark()` (infrastructure, not business feature).
  *   Max = 5 (enc/auth/storage/analytics/sync marks).
@@ -101,4 +113,6 @@ val EXPECTED_COUNTS: Map<String, SdkExpectedCounts> = mapOf(
     "O2" to SdkExpectedCounts(afterInit = 0, afterEnc = 1, afterAna = 1, afterSync = 4, fullGraph = 5),
     "P2" to SdkExpectedCounts(afterInit = 0, afterEnc = 1, afterAna = 1, afterSync = 4, fullGraph = 5),
     "Q2" to SdkExpectedCounts(afterInit = 0, afterEnc = 1, afterAna = 1, afterSync = 4, fullGraph = 5),
+    // H2 mirrors H exactly — provider-granular count (see family note above).
+    "H2" to SdkExpectedCounts(afterInit = 0, afterEnc = 1, afterAna = 1, afterSync = 5, fullGraph = 6),
 )

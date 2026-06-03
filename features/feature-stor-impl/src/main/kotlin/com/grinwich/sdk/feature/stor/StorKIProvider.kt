@@ -12,12 +12,18 @@ import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
+import me.tatarka.inject.annotations.Scope
+
+/** kotlin-inject scope: makes this component's `@Provides` a scoped singleton. */
+@Scope
+annotation class StorKIScope
 
 /**
  * kotlin-inject Component for Storage. Internal — only [StorKIProvider]
  * instantiates it, and only for the DATA_STORE backend (the other backends
  * are constructed directly to match the structure of other flavors).
  */
+@StorKIScope
 @Component
 internal abstract class KIStorComponent(
     @get:Provides val context: Context,
@@ -27,7 +33,7 @@ internal abstract class KIStorComponent(
 ) {
     abstract val storage: StorageApi
 
-    @Provides fun storageApi(): StorageApi = DataStoreStorageService(context, encryption, hash, logger)
+    @StorKIScope @Provides fun storageApi(): StorageApi = DataStoreStorageService(context, encryption, hash, logger)
 }
 
 /** Storage provider with flavor [Flavor.KI]. Consumed by pattern J. */

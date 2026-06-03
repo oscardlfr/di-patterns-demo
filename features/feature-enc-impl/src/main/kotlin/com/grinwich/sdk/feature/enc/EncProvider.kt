@@ -22,4 +22,20 @@ class EncProvider : FeatureProvider() {
             HashApi::class.java to bundle.hash(),
         )
     }
+
+    /**
+     * Pattern H2 (lazy-factory): the `@EncScope` Dagger component is built once
+     * (cheap — only allocates the scope holder), but each service is deferred to
+     * its own first `get()`. Asking for `EncryptionApi` never instantiates
+     * `HashApi`, and vice-versa; `@EncScope` owns each singleton's lifecycle, so
+     * the factory only defers — Dagger guarantees identity. Consumed by a
+     * Resolver with `lazyServices = true`; pattern H still calls [build].
+     */
+    override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> {
+        val bundle = buildEncBundle(resolver.get(SdkLogger::class.java))
+        return mapOf(
+            EncryptionApi::class.java to { bundle.encryption() },
+            HashApi::class.java to { bundle.hash() },
+        )
+    }
 }

@@ -10,7 +10,7 @@ donde las features se organizan en módulos `api`, `impl` e `integration`.
 - `sdk/api/` — Umbrella: **SdkConfig** + StorageBackend + re-exports feature-apis
 - `di-contracts/` — **Neutro**: FeatureContribution + FeatureProvider (con Flavor) + SyntheticFeatureProvider + Resolver + ServiceRegistry/AutoServiceRegistry. NO importa nada de `sdk:api` ni de `feature-*-api`
 - `feature-*-impl/` — Dagger Components + Default*Service + **Bundles internos** (p.ej. EncBundle) + factory functions publicas (`buildEncBundle`, `buildAuthService`, ...) + Providers con flavor (DAGGER/PURE/KI) + KoinProvider + SweetSpiProvider
-- 17 variantes de wiring (ver lista abajo)
+- 18 variantes de wiring (ver lista abajo)
 - `sample-multimodule/` — app consumidora que solo depende de `sdk/wiring-h` (Pattern H)
 
 **Cambios estructurales respecto a la documentacion antigua**:
@@ -76,6 +76,7 @@ sdk/
   wiring-e2/                 → Pattern E2: AutoProvisionRegistry + DFS lazy
   wiring-g/                  → Pattern G: Factory Functions (Components internal)
   wiring-h/                  → Pattern H: Auto-Discovery FeatureProviders (DFS resolver)
+  wiring-h2/                 → Pattern H2: H lazy-factory sibling — Resolver en modo lazyServices (factory por servicio, singleton via @Scope de Dagger)
   wiring-i/                  → Pattern I: PureFeatureProviders (direct constructor injection, zero DI framework)
   wiring-j/                  → Pattern J: KIFeatureProviders (kotlin-inject Components, KSP)
   wiring-k/                  → Pattern K: AndroidManifest metadata discovery (Firebase-style, same FeatureProviders as H)
@@ -1046,6 +1047,7 @@ y un `@Component` bridge conecta servicios del SDK al grafo Dagger de la app.
 | **E2** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **G** | 🟢 Alta | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ |
 | **H** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
+| **H2** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | **I** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
 | **J** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
 | **K** | 🟢 Muy alta | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ⚠️ | ✅ |
@@ -1084,6 +1086,7 @@ Un patrón puede ser zero-touch en un eje y manual en el otro. Ver `docs/shared/
 | **E2** | `allEntries()` list (semi-central) | Nada — registry HashMap | 1 línea/feature, 0 por API |
 | **G** | `ensure*()` en facade | `when` en facade | Doble crecimiento (50 ensure + 500 ramas) |
 | **H** | Nada — ServiceLoader auto | Nada — Resolver HashMap | **Zero edición end-to-end** |
+| **H2** | Nada — ServiceLoader auto | Nada — Resolver HashMap (factory lazy por servicio) | **Zero edición end-to-end** |
 | **I** | Nada — ServiceLoader auto | Nada — Resolver HashMap | **Zero edición end-to-end** |
 | **J** | Nada — ServiceLoader auto | Nada — Resolver HashMap | **Zero edición end-to-end** |
 | **K** | Nada — AndroidManifest merge | Nada — Resolver HashMap | **Zero edición end-to-end** |
@@ -1109,7 +1112,7 @@ end-to-end también. Coste: mantener el procesador. Ver Req 11 en `docs/shared/r
                      ┌─────────────────────────────────────────────────┐
                      │  ZERO EDICIÓN END-TO-END (escala perfectamente) │
                      │                                                 │
-                     │  H  I  J  K  L  N                               │
+                     │  H  H2  I  J  K  L  N                           │
                      │  (Resolver-based o Koin nativo, ambos ejes auto)│
                      └─────────────────────────────────────────────────┘
 
@@ -1149,7 +1152,7 @@ end-to-end también. Coste: mantener el procesador. Ver Req 11 en `docs/shared/r
 
 ## Visibilidad de Components: El Detalle Gradle
 
-**Implementado en:** `feature-*-impl/`, `sdk/sdk-wiring/` (D), `sdk/wiring-e/` (E), `sdk/wiring-e2/` (E2), `sdk/wiring-g/` (G), `sdk/wiring-h/` (H), `sdk/wiring-i/` (I), `sdk/wiring-j/` (J), `sdk/wiring-k/` (K), `sdk/wiring-l/` (L), `sdk/wiring-m/` (M), `sdk/wiring-n/` (N), `sdk/wiring-o/` (O), `sdk/wiring-o2/` (O2), `sdk/wiring-p/` (P), `sdk/wiring-p2/` (P2), `sdk/wiring-q/` (Q), `sdk/wiring-q2/` (Q2), `sample-multimodule/`
+**Implementado en:** `feature-*-impl/`, `sdk/sdk-wiring/` (D), `sdk/wiring-e/` (E), `sdk/wiring-e2/` (E2), `sdk/wiring-g/` (G), `sdk/wiring-h/` (H), `sdk/wiring-h2/` (H2), `sdk/wiring-i/` (I), `sdk/wiring-j/` (J), `sdk/wiring-k/` (K), `sdk/wiring-l/` (L), `sdk/wiring-m/` (M), `sdk/wiring-n/` (N), `sdk/wiring-o/` (O), `sdk/wiring-o2/` (O2), `sdk/wiring-p/` (P), `sdk/wiring-p2/` (P2), `sdk/wiring-q/` (Q), `sdk/wiring-q2/` (Q2), `sample-multimodule/`
 
 En la arquitectura api/impl, `sdk-wiring` necesita construir `DaggerAuthComponent`.
 ¿El Component de `feature-auth-impl` debe ser público?
@@ -1326,12 +1329,12 @@ compilador Dagger valida que esas provision interfaces tengan los metodos requer
 
 Para la arquitectura **api / impl / integration** con visibilidad estricta:
 
-1. **Los 16 patrones multi-modulo se organizan en 3 categorias:**
-   - **Android-only (D, E2, G, H, I, K, Q, Q2):** dependen de APIs JVM/Android (Dagger, ServiceLoader, PackageManager).
+1. **Los 17 patrones multi-modulo se organizan en 3 categorias:**
+   - **Android-only (D, E2, G, H, H2, I, K, Q, Q2):** dependen de APIs JVM/Android (Dagger, ServiceLoader, PackageManager).
    - **KMP-compatible (N, O, O2, P, P2):** funcionan en todos los targets KMP (JVM, iOS, macOS, WASM). Usan sweet-spi o Koin nativo.
    - **Partial KMP (J, L, M):** el framework DI es KMP, pero el discovery usa ServiceLoader (JVM-only). Convertirlos a Full KMP es trivial (reemplazar ServiceLoader por sweet-spi).
 
-2. **Los approaches que mejor escalan** sin comprometer los requisitos son: Koin, E2, H, I, J, K, L, N, O, O2, P y P2.
+2. **Los approaches que mejor escalan** sin comprometer los requisitos son: Koin, E2, H, H2, I, J, K, L, N, O, O2, P y P2.
    - **Koin (monolitico):** si el equipo acepta resolucion runtime (mitigable con `checkModules()` en tests).
    - **E2:** si compile-time safety es requisito duro (Dagger valida cada Component).
    - **H:** si zero edicion central es prioritario y se acepta ~79x overhead en init vs G (imperceptible en produccion: < 1 ms).
@@ -1359,7 +1362,7 @@ Para la arquitectura **api / impl / integration** con visibilidad estricta:
 
 8. **Hybrid** es la respuesta cuando el SDK es KMP pero la app consumidora es Dagger.
 
-9. **Provision interfaces son el enabler** para D, E, E2, G, H, I, J, K, L, M, N, O, O2, P, P2, Q y Q2 en multi-módulo.
+9. **Provision interfaces son el enabler** para D, E, E2, G, H, H2, I, J, K, L, M, N, O, O2, P, P2, Q y Q2 en multi-módulo.
    Sin ellas, los features dependerían de `@Component` classes (implementaciones)
    de otros features — violando la regla de "features solo conocen apis".
    Dagger acepta cualquier interfaz en `dependencies=[...]`, no requiere `@Component`.
@@ -1367,6 +1370,11 @@ Para la arquitectura **api / impl / integration** con visibilidad estricta:
    factory functions que retornan provision interfaces.
    H lleva esto un paso más allá que G: el wiring module es inmutable y resuelve
    dependencias vía DFS, eliminando la necesidad de `ensure*()` manuales.
+   H2 es el hermano lazy-factory de H — mismo discovery y mismos providers, pero el
+   Resolver corre en modo `lazyServices` (factory `() -> T` por servicio, sin memoizar;
+   la identidad del singleton la posee el `@Scope` de Dagger). Ventaja condicional
+   (~4,2x si difiere servicios caros de un provider multi-servicio consumido parcialmente;
+   ~+5% mas lento en el grafo real del demo). Ver `docs/pattern-h2-benchmark-report.md`.
    K reutiliza los mismos FeatureProviders que H pero con manifest metadata como
    mecanismo de discovery en vez de ServiceLoader.
    I y J usan el mismo Resolver y mecanismo DFS que H, pero con provider types distintos:

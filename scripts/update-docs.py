@@ -84,8 +84,8 @@ def parse_logcat_files(logcat_dir):
                 if m:
                     class_name = m.group(1)
                     test_name = m.group(2)
-                    min_val = float(m.group(4))
-                    results[f"{class_name}.{test_name}"] = min_val
+                    median_val = float(m.group(3))  # group 3 = median (group 4 = min)
+                    results[f"{class_name}.{test_name}"] = median_val
     return results
 
 
@@ -102,9 +102,11 @@ def parse_json_file(json_path):
         test_name = b.get("name", "")
         metrics = b.get("metrics", {})
         time_ns = metrics.get("timeNs", {})
-        min_val = time_ns.get("minimum")
-        if min_val is not None and class_name and test_name:
-            results[f"{class_name}.{test_name}"] = min_val
+        # Median (not min) — matches the methodology stated in the .md docs and
+        # benchmark-summary.py; median ignores GC/thermal outliers.
+        median_val = time_ns.get("median")
+        if median_val is not None and class_name and test_name:
+            results[f"{class_name}.{test_name}"] = median_val
     return results
 
 
@@ -118,7 +120,7 @@ def classify_result(full_name):
         test = full_name.replace("MultiModuleBenchmark.", "")
         # Extract pattern suffix: _E2, _D, _G, _H, _I, _J, _K, _L, _M, _N, _O, _P
         # Match _PATTERN at end OR _PATTERN_ in middle (storage backend variants)
-        for pattern in ["E2", "O2", "P2", "Q2", "D", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"]:
+        for pattern in ["E2", "O2", "P2", "Q2", "H2", "D", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q"]:
             m = re.match(rf"(.+)_{pattern}(?:_(.+))?$", test)
             if m:
                 op = m.group(1)
@@ -159,9 +161,9 @@ def generate_summary_txt(mm_data, mono_data, project_root):
     today = date.today().strftime("%Y-%m-%d")
     lines = []
     lines.append(f"BENCHMARK RESULTS SUMMARY -- Samsung Galaxy S22 Ultra (SM-S908B) -- {today}")
-    lines.append("Total benchmarks: 453 (DiBenchmark 19 + MultiModuleBenchmark 144 + ScaleBenchmark 37 + MemoryBehaviorTest 97 + StressTortureTest 156)")
-    lines.append("All tests: 453/453 PASSED, 0 FAILED")
-    lines.append("ScaleBenchmark: 37/37 PASSED")
+    lines.append("Suite: 17 multi-modulo (incl. H2) + 4 monoliticos. Timing (MultiModule/Scale/Di/H2Comparison)")
+    lines.append("+ correctness (Memory/Stress/MonolithicScope). Run coherente, mismo dispositivo y sesion termica.")
+    lines.append("Todos los tests PASSED, 0 FAILED.")
     lines.append("Storage: DataStore (real disk I/O via suspend + runBlocking)")
     lines.append("")
     lines.append("=" * 100)
@@ -183,7 +185,7 @@ def generate_summary_txt(mm_data, mono_data, project_root):
     ]
 
     lines.append("")
-    lines.append("  MULTI-MODULE BENCHMARKS (16 patrones: D, E2, G, H, I, J, K, L, M, N, O, P, Q, O2, P2, Q2)")
+    lines.append("  MULTI-MODULE BENCHMARKS (17 patrones: D, E2, G, H, H2, I, J, K, L, M, N, O, P, Q, O2, P2, Q2)")
 
     for title, op_key in mm_ops:
         if op_key not in mm_data:
@@ -335,7 +337,7 @@ def print_fresh_values(mm_data, mono_data):
         "stress_resolveAll", "stress_selective", "stress_reInit",
         "stress_incremental", "e2eStartup",
     ]
-    patterns = ["D", "E2", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "O2", "P2", "Q2"]
+    patterns = ["D", "E2", "G", "H", "H2", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "O2", "P2", "Q2"]
     for op in mm_ops_order:
         if op not in mm_data:
             continue

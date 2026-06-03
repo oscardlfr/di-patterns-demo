@@ -278,6 +278,25 @@ class MemoryBehaviorTest {
     }
 
     // ════════════════════════════════════════════════════════
+    // 8b. PATTERN H2 — lazy-factory sibling of H (same expectations)
+    //
+    // H2 keeps provider-granular builtFeatureCount, so every assertion here
+    // matches H exactly (EXPECTED_COUNTS["H2"] == EXPECTED_COUNTS["H"]). The
+    // per-service laziness that distinguishes H2 is service-granular and is
+    // proved in ResolverTest (construction counters) + quantified by
+    // H2ComparisonBenchmark's heavyPartial — not via builtFeatureCount.
+    // ════════════════════════════════════════════════════════
+
+    @Test fun initOnly_H2() = assertInitOnly("H2")
+    @Test fun getEnc_H2() = assertGetEnc("H2")
+    @Test fun getAna_H2() = assertGetAna("H2")
+    @Test fun getSync_H2() = assertGetSync("H2")
+    @Test fun fullGraph_H2() = assertFullGraph("H2")
+    @Test fun shutdown_H2() = assertShutdown("H2")
+    @Test fun freshInstances_H2() = assertFreshInstances("H2")
+    @Test fun leakDetection_H2() = assertNoLeak("H2")
+
+    // ════════════════════════════════════════════════════════
     // 9. HEAP FOOTPRINT — comparative across all patterns
     // ════════════════════════════════════════════════════════
 

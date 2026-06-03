@@ -7,14 +7,20 @@ import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
+import me.tatarka.inject.annotations.Scope
 
+/** kotlin-inject scope: makes this component's `@Provides` a scoped singleton. */
+@Scope
+annotation class AnaKIScope
+
+@AnaKIScope
 @Component
 internal abstract class KIAnaComponent(
     @get:Provides val logger: SdkLogger,
 ) {
     abstract val analytics: AnalyticsApi
 
-    @Provides fun analyticsApi(): AnalyticsApi = DefaultAnalyticsService(logger)
+    @AnaKIScope @Provides fun analyticsApi(): AnalyticsApi = DefaultAnalyticsService(logger)
 }
 
 /** Analytics provider with flavor [Flavor.KI]. Consumed by pattern J. */

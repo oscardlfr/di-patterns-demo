@@ -223,6 +223,7 @@ compile-time como el vector principal a mitigar:
 | **E2** (AutoRegistry DFS) | closed | compile-time | Bajo | `allEntries()` + `dependencies` declaradas | ⚠️ con esfuerzo |
 | **G** (Factory functions) | closed | compile-time | Bajo | factory call + `ensureXxx()` central | ❌ |
 | **H** (Resolver + Dagger) | ServiceLoader | compile-time per feature | **Alto sin mitig. / Bajo con allowlist+override** | nada (zero-touch) | ✅ |
+| **H2** (Resolver lazy-factory + Dagger) | ServiceLoader | compile-time per feature | **Alto sin mitig. / Bajo con allowlist+override** | nada (zero-touch) | ✅ |
 | **I** (Pure Resolver) | ServiceLoader | runtime (SL) | **Alto** | nada (zero-touch) | ✅ pero sin compile-time safety |
 | **J** (kotlin-inject + SL) | ServiceLoader | compile-time per feature | **Alto sin mitig. / Bajo con allowlist+override** | nada (zero-touch) | ✅ |
 | **K** (AndroidManifest) | Manifest meta-data | compile-time per feature | **Alto sin mitigaciones** | nada (zero-touch via merger) | ✅ pero +slow |

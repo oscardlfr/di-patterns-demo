@@ -749,6 +749,84 @@ class StressTortureTest {
     }
 
     // ════════════════════════════════════════════════════════
+    // 17. PATTERN H2 — lazy-factory sibling of H (full torture set)
+    //
+    // Same scenarios as H (Resolver-based, persistent logger + Context),
+    // run against MultiModuleSdkH2. Grouped here since H2 is appended last in
+    // ALL_LAZY_SDKS. Filter the H/H2 pair with patterns=H,H2.
+    // ════════════════════════════════════════════════════════
+
+    @Test fun thunderingHerd_H2() = thunderingHerd("H2")
+    @Test fun singleton_H2() = singletonIdentity("H2")
+    @Test fun rapidFire_H2() = rapidFire("H2")
+    @Test fun memoryPressure_H2() = memoryPressure("H2")
+    @Test fun stress10K_H2() = stress10K("H2")
+    @Test fun freshness_H2() = instanceFreshness("H2")
+    @Test fun errorResilience_H2() = errorResilience("H2")
+    @Test fun functional_H2() = functionalCorrectness("H2")
+    @Test fun concurrentBuild_H2() = concurrentBuild("H2")
+    @Test fun concurrentSelective_H2() = concurrentSelective("H2")
+    @Test fun concurrentShutdown_H2() = concurrentShutdown("H2")
+    @Test fun loggerPersistence_H2() = loggerPersistence("H2")
+    @Test fun contextPersistence_H2() = contextPersistence("H2")
+
+    // ════════════════════════════════════════════════════════
+    // 18. SCOPE IDENTITY — every service is a stable singleton
+    //
+    // Guard against the classic DI scoping bug where a @Provides/@Binds missing
+    // its @Scope returns a NEW instance on each accessor call (e.g. component.logger
+    // twice -> two loggers). For EVERY pattern, resolving EACH service (incl. the
+    // logger — a classic offender) multiple times within one SDK
+    // lifecycle must return the SAME instance. For H2 this exercises Dagger's
+    // @EncScope DoubleCheck DIRECTLY (its lazy path dispatches { component.x() }
+    // per get() with no Resolver cache) — so an unscoped binding would fail here.
+    // ════════════════════════════════════════════════════════
+
+    @Test fun scopeIdentity_D() = scopeIdentity("D")
+    @Test fun scopeIdentity_E2() = scopeIdentity("E2")
+    @Test fun scopeIdentity_G() = scopeIdentity("G")
+    @Test fun scopeIdentity_H() = scopeIdentity("H")
+    @Test fun scopeIdentity_H2() = scopeIdentity("H2")
+    @Test fun scopeIdentity_I() = scopeIdentity("I")
+    @Test fun scopeIdentity_J() = scopeIdentity("J")
+    @Test fun scopeIdentity_K() = scopeIdentity("K")
+    @Test fun scopeIdentity_L() = scopeIdentity("L")
+    @Test fun scopeIdentity_M() = scopeIdentity("M")
+    @Test fun scopeIdentity_N() = scopeIdentity("N")
+    @Test fun scopeIdentity_O() = scopeIdentity("O")
+    @Test fun scopeIdentity_P() = scopeIdentity("P")
+    @Test fun scopeIdentity_Q() = scopeIdentity("Q")
+    @Test fun scopeIdentity_O2() = scopeIdentity("O2")
+    @Test fun scopeIdentity_P2() = scopeIdentity("P2")
+    @Test fun scopeIdentity_Q2() = scopeIdentity("Q2")
+
+    /** Every service (logger + the 6 features) must be the same instance across repeated get(). */
+    private fun scopeIdentity(name: String) {
+        val sdk = sdkByName(name)
+        val services = listOf(
+            SdkLogger::class.java,
+            EncryptionApi::class.java,
+            HashApi::class.java,
+            AuthApi::class.java,
+            StorageApi::class.java,
+            AnalyticsApi::class.java,
+            SyncApi::class.java,
+        )
+        sdk.init(testContext, config)
+        for (svc in services) {
+            val first = sdk.get(svc)
+            repeat(5) { i ->
+                assertSame(
+                    "$name: ${svc.simpleName} must be a stable singleton (get #${i + 2} differed)",
+                    first,
+                    sdk.get(svc),
+                )
+            }
+        }
+        sdk.shutdown()
+    }
+
+    // ════════════════════════════════════════════════════════
     // Helpers
     // ════════════════════════════════════════════════════════
 

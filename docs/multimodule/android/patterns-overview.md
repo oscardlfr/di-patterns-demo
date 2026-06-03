@@ -1,6 +1,6 @@
-# Patrones Multi-Modulo Android-Only (D, E2, G, H, I, K, Q, Q2)
+# Patrones Multi-Modulo Android-Only (D, E2, G, H, H2, I, K, Q, Q2)
 
-Los 8 patrones Android-only comparten una restriccion: dependen de APIs que solo
+Los 9 patrones Android-only comparten una restriccion: dependen de APIs que solo
 existen en JVM/Android (Dagger genera Java, `ServiceLoader` usa `META-INF/services/`,
 `PackageManager` es Android-only). No compilan para iOS, macOS ni WASM.
 
@@ -10,7 +10,7 @@ refactor, `di-contracts` no importa ningun tipo de `sdk/api` ni de feature-apis
 — cada feature-impl define sus Bundles locales privados cuando expone
 multi-servicio desde un mismo Component (ver `docs/shared/cross-feature-deps.md`).
 
-**Abstraccion runtime-flexible (Req 12)**: H, I, K cumplen. Son los unicos de
+**Abstraccion runtime-flexible (Req 12)**: H, H2, I, K cumplen. Son los unicos de
 este grupo que declaran las feature-impls como `runtimeOnly(...)`, permitiendo
 BYOF (la app consumidora puede elegir versiones de feature-impl). Los demas
 (D, E2, G, Q, Q2) usan `implementation(feature-impl)` — no son distribuibles
@@ -18,7 +18,9 @@ independientemente.
 
 Para la documentacion completa con codigo de D, E2, G, H, I y K, ver
 `docs/multimodule/patterns-overview.md`. Este documento contiene un resumen
-de esos 6 patrones mas la documentacion completa de Q y Q2.
+de esos 6 patrones (mas H2, el hermano lazy-factory de H) mas la documentacion
+completa de Q y Q2. El detalle de benchmarks de H2 vive en
+`docs/pattern-h2-benchmark-report.md`.
 
 ---
 
@@ -67,6 +69,26 @@ completamente inmutable. Los ciclos se detectan en el primer `get()` via el set
 - **Discovery:** ServiceLoader
 - **Escala:** Si (zero edicion del wiring)
 - **Init Cold:** 104,591 ns
+
+### Pattern H2 -- H Lazy-Factory (wiring-h2)
+
+Hermano lazy-factory de H: mismo discovery (`ServiceLoader` filtrado por `Flavor.DAGGER`)
+y los mismos providers Dagger que H. La unica diferencia es que el `Resolver` corre en
+modo `lazyServices`: cada provider registra **una factory por servicio**
+(`{ component.encryption() }`, `{ component.hash() }`) en vez de un `Map` ya materializado,
+y el Resolver **no memoiza** — despacha la factory en cada `get()`. La identidad del
+singleton la posee el `@Scope` de Dagger (p.ej. `@EncScope` DoubleCheck), no el Resolver,
+lo que da laziness **por-servicio**: pedir `Encryption` no construye `Hash`.
+
+La ventaja es **condicional**: ~4,2x mas rapido solo cuando un provider multi-servicio con
+servicios caros se consume parcialmente (deferir lo que no se usa). En el grafo real del
+demo es ~+5% mas lento (el unico servicio diferible, `Hash`, es trivial y el dispatch lazy
+cuesta mas que construirlo), y H es mas simple. Detalle en
+[../../pattern-h2-benchmark-report.md](../../pattern-h2-benchmark-report.md).
+
+- **Discovery:** ServiceLoader (identico a H)
+- **Escala:** Si (zero edicion del wiring, hereda de H)
+- **Init Cold:** ~ H (mismo discovery); ventaja condicional ~4,2x / ~+5% segun consumo
 
 ### Pattern I -- Pure (zero DI framework) (wiring-i)
 
@@ -337,16 +359,16 @@ Impacto en benchmarks:
 
 ### Caracteristicas
 
-| Criterio | D<br>*(Dagger when-block)* | E2<br>*(Registry DFS)* | G<br>*(Factory functions)* | H<br>*(Resolver+Dagger)* | I<br>*(Pure Resolver)* | K<br>*(Manifest Discovery)* | Q<br>*(Dagger @Module)* | Q2<br>*(Dagger Lazy)* |
-|----------|---|---|----|---|---|---|---|---|
-| **Framework DI** | Dagger | Dagger | Dagger | Dagger + SL | Ninguno | Dagger + Manifest | Dagger | Dagger |
-| **Wiring grafo (Req 6)** | No | ~ | No | Si | Si | Si | No | No |
-| **Wiring facade (Req 11)** | No | Si | No | Si | Si | Si | No | No |
-| **Auto-descubrimiento** | No | No | No | ServiceLoader | ServiceLoader | Manifest | Compile-time | Compile-time |
-| **Escala 50+** | No (ambos ejes) | ~ (1 linea/feat) | No (ambos ejes) | Si | Si | Si | ~ (grafo + facade manuales, mitigable KSP) | ~ (grafo + facade manuales, mitigable KSP) |
-| **Compile-time safe** | Completo | Completo | Completo | Per-Component | No | Per-Component | Completo | Completo |
-| **Lazy singletons** | Si (ensure) | Si (DFS) | Si (ensure) | Si (DFS) | Si (DFS) | Si (DFS) | No | Si (dagger.Lazy) |
-| **Codegen** | KSP -> Java | KSP -> Java | KSP -> Java | KSP -> Java | Ninguno | KSP -> Java | KSP -> Java | KSP -> Java |
+| Criterio | D<br>*(Dagger when-block)* | E2<br>*(Registry DFS)* | G<br>*(Factory functions)* | H<br>*(Resolver+Dagger)* | H2<br>*(Resolver lazy-factory)* | I<br>*(Pure Resolver)* | K<br>*(Manifest Discovery)* | Q<br>*(Dagger @Module)* | Q2<br>*(Dagger Lazy)* |
+|----------|---|---|----|---|---|---|---|---|---|
+| **Framework DI** | Dagger | Dagger | Dagger | Dagger + SL | Dagger + SL | Ninguno | Dagger + Manifest | Dagger | Dagger |
+| **Wiring grafo (Req 6)** | No | ~ | No | Si | Si | Si | Si | No | No |
+| **Wiring facade (Req 11)** | No | Si | No | Si | Si | Si | Si | No | No |
+| **Auto-descubrimiento** | No | No | No | ServiceLoader | ServiceLoader | ServiceLoader | Manifest | Compile-time | Compile-time |
+| **Escala 50+** | No (ambos ejes) | ~ (1 linea/feat) | No (ambos ejes) | Si | Si | Si | Si | ~ (grafo + facade manuales, mitigable KSP) | ~ (grafo + facade manuales, mitigable KSP) |
+| **Compile-time safe** | Completo | Completo | Completo | Per-Component | Per-Component | No | Per-Component | Completo | Completo |
+| **Lazy singletons** | Si (ensure) | Si (DFS) | Si (ensure) | Si (DFS) | Si (por-servicio; singleton via @Scope) | Si (DFS) | Si (DFS) | No | Si (dagger.Lazy) |
+| **Codegen** | KSP -> Java | KSP -> Java | KSP -> Java | KSP -> Java | KSP -> Java | Ninguno | KSP -> Java | KSP -> Java | KSP -> Java |
 
 ### Benchmarks resumen (Samsung Galaxy S22 Ultra)
 
@@ -357,6 +379,11 @@ Impacto en benchmarks:
 | Lazy noDeps (ns) | 411 | 1,380 | 392 | 1,745 | 2,816 | 3,872 | 215 | 394 |
 | Lazy cascade (ns) | 840 | 5,171 | 1,051 | 6,829 | 3,370 | 5,672 | 455 | 796 |
 | Re-Init (ns) | 4,636 | 16,136 | 4,620 | 291,735 | 270,261 | 496,327 | 1,939 | 2,866 |
+
+> **H2** comparte la ruta de discovery de H (ServiceLoader + Dagger), por lo que su init/re-init
+> son ~ los de H. Su diferencia es de resolve por-servicio y solo se mide en escenarios dedicados:
+> ~4,2x mas rapido en consumo parcial de un provider multi-servicio caro, ~+5% mas lento en el
+> grafo real del demo. Cifras y metodologia en [../../pattern-h2-benchmark-report.md](../../pattern-h2-benchmark-report.md).
 
 ### Ranking Init Cold
 
@@ -369,6 +396,8 @@ Impacto en benchmarks:
 7. **I** (109,328 ns) -- ServiceLoader sin framework DI
 8. **K** (250,403 ns) -- PackageManager + reflexion
 
+(H2 no se lista por separado: comparte la ruta de init de H. Ver nota arriba.)
+
 ---
 
 ## 5. Cuando Elegir Cada Patron
@@ -379,5 +408,6 @@ Impacto en benchmarks:
 | SDK con hot restart frecuente | **Q2** | Re-init 11.6x mas rapido que Q |
 | Proyecto pequeno (<10 features) | **D** o **G** | Simple, compile-time safe, sin overhead |
 | SDK con plugins dinamicos | **H** | Auto-discovery, wiring inmutable |
+| Provider multi-servicio caro consumido en parte | **H2** | Lazy por-servicio (singleton via @Scope); ~4,2x solo si se difieren servicios caros |
 | Sin dependencia en frameworks | **I** | Zero DI, zero KSP, maximo control |
 | Firebase-style init | **K** | AndroidManifest discovery |

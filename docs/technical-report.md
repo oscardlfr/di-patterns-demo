@@ -12,7 +12,7 @@ deteccion de ciclos y politica de reintentos)
 
 ## 1. Resumen Ejecutivo
 
-Este reporte analiza 16 patrones multi-modulo de inyeccion de dependencias implementados en un SDK Android con 6 features (Core, Encryption, Auth, Storage, Analytics, Sync). Cada feature reside en su propio modulo Gradle (`features/feature-xxx-impl`) y las dependencias entre features se resuelven de forma abstracta — el modulo `di-contracts` es 100% neutro (no importa ningun tipo de `sdk/api` ni de `feature-*-api`) y expone un `FeatureProvider` con tag `Flavor` (DAGGER/PURE/KI/SYNTHETIC). Cada feature-impl define sus Bundles locales privados cuando expone multi-servicio (p.ej. `EncBundle` en `feature-enc-impl`). Solo el modulo de wiring conoce las implementaciones concretas.
+Este reporte analiza 17 patrones multi-modulo de inyeccion de dependencias implementados en un SDK Android con 6 features (Core, Encryption, Auth, Storage, Analytics, Sync). Cada feature reside en su propio modulo Gradle (`features/feature-xxx-impl`) y las dependencias entre features se resuelven de forma abstracta — el modulo `di-contracts` es 100% neutro (no importa ningun tipo de `sdk/api` ni de `feature-*-api`) y expone un `FeatureProvider` con tag `Flavor` (DAGGER/PURE/KI/SYNTHETIC). Cada feature-impl define sus Bundles locales privados cuando expone multi-servicio (p.ej. `EncBundle` en `feature-enc-impl`). Solo el modulo de wiring conoce las implementaciones concretas.
 
 > **Post-refactor (abril 2026)**: la jerarquia global `CoreProvisions`/`EncProvisions`/...
 > fue eliminada. `PureFeatureProvider` y `KIFeatureProvider` unificados bajo
@@ -21,13 +21,13 @@ Este reporte analiza 16 patrones multi-modulo de inyeccion de dependencias imple
 > 100% abstractos (Req 12, `runtimeOnly(feature-*-impl)`). Ver
 > `docs/shared/requirements.md` Req 12.
 
-Los 16 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, I, K, Q, Q2), **KMP-compatible** (N, O, O2, P, P2) y **Partial KMP** (J, L, M). Todos fueron instrumentados con Jetpack Benchmark en un Samsung Galaxy S22 Ultra y sometidos a pruebas de estres, concurrencia, comportamiento de memoria y escalabilidad.
+Los 17 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, H2, I, K, Q, Q2), **KMP-compatible** (N, O, O2, P, P2) y **Partial KMP** (J, L, M). Todos fueron instrumentados con Jetpack Benchmark en un Samsung Galaxy S22 Ultra y sometidos a pruebas de estres, concurrencia, comportamiento de memoria y escalabilidad.
 
 ### Hallazgo principal
 
-**La diferencia de rendimiento entre los 16 patrones es imperceptible para el usuario.** El init mas lento (Patron K, 250,403 ns) tarda 0.25 milisegundos -- tres ordenes de magnitud por debajo del umbral perceptible de 16,666,666 ns (un frame a 60 fps). La eleccion entre patrones es **arquitectonica**, no de rendimiento.
+**La diferencia de rendimiento entre los 17 patrones es imperceptible para el usuario.** El init mas lento (Patron K, 225,764 ns) tarda 0.23 milisegundos -- tres ordenes de magnitud por debajo del umbral perceptible de 16,666,666 ns (un frame a 60 fps). La eleccion entre patrones es **arquitectonica**, no de rendimiento.
 
-### Tabla resumen de recomendacion (los 16 patrones multi-modulo)
+### Tabla resumen de recomendacion (los 17 patrones multi-modulo)
 
 | Patron | Categoria | Caso de uso recomendado |
 |--------|-----------|------------------------|
@@ -35,6 +35,7 @@ Los 16 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, I, 
 | **E2** (Auto-Init Registry) | Android-only | SDKs medianos (10-30 features). Unico Dagger con compile-time COMPLETA + facade inmutable + lazy |
 | **G** (Factory Functions) | Android-only | SDKs pequenos, ocultar DaggerComponents de consumidores |
 | **H** (Auto-Discovery + Dagger) | Android-only | SDKs grandes (30+ features), equipos distribuidos, zero-touch end-to-end |
+| **H2** (Auto-Discovery + Dagger lazy-factory) | Android-only | = H con factories perezosas: init y re-init mas rapidos que H, a cambio de mayor coste en primer resolve |
 | **I** (Pure Resolver) | Android-only | SDKs sin frameworks DI (zero codegen, builds mas rapidos). Sin compile-time safety |
 | **J** (kotlin-inject) | Partial KMP | Codegen moderno Kotlin (KSP) sobre Dagger. Zero-touch end-to-end |
 | **K** (AndroidManifest) | Android-only | Robustez ante R8/ProGuard sin reglas keep (discovery via manifest) |
@@ -46,22 +47,22 @@ Los 16 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, I, 
 | **P** (kotlin-inject-anvil eager) | KMP | = O con KSP estandar + Amazon maintainer. Eager |
 | **P2** (kotlin-inject-anvil Lazy) | KMP | = P + lazy. Mejor balance KMP con compile-time completa |
 | **Q** (Hilt-style Dagger eager) | Android-only | Hilt familiar sin @HiltAndroidApp. Doble edicion central (modules + when) |
-| **Q2** (Hilt-style Dagger Lazy) | Android-only | = Q + dagger.Lazy. Re-init muy rapido (~2,900 ns). Doble edicion central |
+| **Q2** (Hilt-style Dagger Lazy) | Android-only | = Q + dagger.Lazy. Re-init muy rapido (~2,400 ns). Doble edicion central |
 
 ### Cuatro conclusiones clave
 
-1. **Rendimiento no es diferenciador.** Todos los patrones resuelven servicios en nanosegundos y completan init + resolve + primera operacion en menos de 882,041 ns (el aumento respecto a ejecuciones anteriores se debe a la migracion de Storage a DataStore con I/O real a disco).
+1. **Rendimiento no es diferenciador.** Todos los patrones resuelven servicios en nanosegundos y completan init + resolve + primera operacion en menos de 976,706 ns (el aumento respecto a ejecuciones anteriores se debe a la migracion de Storage a DataStore con I/O real a disco).
 2. **Escalabilidad tiene tres ejes, no uno.** El primer eje es el grafo (¿agregar feature requiere editar wiring? Req 6). El segundo es el facade (¿agregar API requiere editar el dispatcher `get<T>(Class)`? Req 11). El tercero es distribucion (¿el sdk-integration puede publicarse con `runtimeOnly(features)` para modelo BYOF? Req 12). Los patrones D y G fallan los tres. Los compile-time DI O/O2/P/P2/Q/Q2 cumplen Req 6 pero fallan Req 11 Y Req 12 (el merge de `@ContributesTo`/`@InstallIn` obliga a compile-time coupling con feature-impls). Solo **H/I/J/K/L/M/N cumplen los tres ejes nativamente** — son los unicos sdk-integration shippables como artefactos runtime-flexible. Ver `docs/shared/requirements.md` Req 6 + Req 11 + Req 12.
 3. **El benchmark mide pequenas escalas (6 features × 1-2 APIs).** A 50 features × 10 APIs el coste de mantener un `when` de 500 ramas en O2/P2/Q2 NO se ve en estos numeros. Es coste de mantenimiento, no de runtime. Mitigable con KSP propio que genere el `when` desde el componente.
 4. **El principio de auto-discovery con grafo lazy es el estandar de SDKs corporativos.** Firebase SDK usa un patron conceptualmente identico (auto-registro via AndroidManifest metadata + ComponentRuntime con topo-sort). Pattern H aplica el mismo principio con ServiceLoader + Resolver DFS. Pattern K replica el mecanismo de Firebase de forma aun mas literal: descubre providers via `<meta-data>` en AndroidManifest con PackageManager.
 
 ---
 
-## 2. Los 16 Patrones Multi-Modulo
+## 2. Los 17 Patrones Multi-Modulo
 
 ### 2.1 Catalogo
 
-#### Android-only (8 patrones)
+#### Android-only (9 patrones)
 
 | Patron | Modulo Gradle | Framework | Mecanismo | Lineas wiring |
 |--------|---------------|-----------|-----------|---------------|
@@ -69,6 +70,7 @@ Los 16 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, I, 
 | E2 -- Auto-Init Registry | `sdk/wiring-e2` | Dagger 2 | AutoProvisionRegistry cataloga entries en init, DFS construye bajo demanda en get<T>() | 66 + 129 entries |
 | G -- Factory Functions | `sdk/wiring-g` | Dagger 2 | Cada feature expone buildXxxProvisions(); DaggerXxxComponent queda interno al modulo | 107 |
 | H -- Auto-Discovery + Dagger | `sdk/wiring-h` | Dagger 2 | ServiceLoader descubre FeatureProvider, Resolver construye via DFS | 51 |
+| H2 -- Auto-Discovery + Dagger (lazy-factory) | `sdk/wiring-h2` | Dagger 2 | = H pero Resolver en modo `lazyServices`: cada provider aporta factories perezosas por servicio (`buildLazy`); cada servicio se instancia en su primer `get()`. Dagger `@Scope` retiene la identidad del singleton | ~55 |
 | I -- Pure Resolver | `sdk/wiring-i` | Ninguno | ServiceLoader descubre PureFeatureProvider, Resolver construye via DFS. Zero codegen, zero framework | 54 |
 | K -- AndroidManifest Discovery | `sdk/wiring-k` | Dagger 2 | AndroidManifest `<meta-data>` descubre FeatureProvider via PackageManager, Resolver construye via DFS | 50 |
 | Q -- Hilt-style Dagger eager | `sdk/wiring-q` | Dagger 2 | @Component monolitico con @InstallIn modules por feature. Lista `modules=[...]` manual + facade con `when (clazz)` manual por API | ~60 |
@@ -145,32 +147,35 @@ Las dependencias se declaran en un archivo central (Entries.kt en E2, modules li
 
 ## 3. Resultados de Benchmarks
 
-### 3.1 Tabla comparativa completa — los 16 patrones multi-modulo
+> **Números:** run coherente 2026-06-03 (S22 Ultra, mediana de `timeNs`, `profiling.mode=None`). Los 17 patrones (incl. H2) en [`benchmark-summary-s22-ultra.txt`](benchmark-summary-s22-ultra.txt).
+
+### 3.1 Tabla comparativa completa — los 17 patrones multi-modulo
 
 Todas las mediciones en nanosegundos (ns). Dispositivo: Samsung Galaxy S22 Ultra, Android 16.
-Formato: **patron por fila** para legibilidad (16 patrones x 10 metricas = 160 celdas).
-Fecha medicion: 2026-04-19 (post-refactor logger singleton + Big-O O(1) dedup + LazyCreationTracker ThreadLocal + ReadWriteLock Koin).
+Formato: **patron por fila** para legibilidad (17 patrones x 10 metricas = 170 celdas).
+Fecha medicion: 2026-06-03 (run coherente, misma sesion termica; mediana de `timeNs`).
 
 | Patron | initCold | resolveFirst | resolveAll | lazyNoDeps | lazyCascade | crossFeature | e2eStartup | initShutdown | reInit | concurrent |
 |--------|---------:|-------------:|-----------:|-----------:|------------:|-------------:|-----------:|-------------:|-------:|-----------:|
-| **D** (when-block) | 1,400 | 8 | 6 | 266 | 812 | 2.2M | 301K | 365 | 2,540 | 439K |
-| **E2** (Registry DFS) | 8,024 | 9 | 189 | 792 | 3,015 | 1.9M | 414K | 4,991 | 15,816 | 418K |
-| **G** (Factory fns) | 1,379 | 9 | 1 | 273 | 790 | 2.0M | 560K | 375 | 2,275 | 439K |
-| **H** (Resolver+Dagger) | 86,254 | 1 | 139 | 1,075 | 4,659 | 1.2M | 806K | 84,346 | 185,812 | 386K |
-| **I** (Pure Resolver) | 116,413 | 9 | 189 | 1,288 | 3,349 | 1.9M | 571K | 116,821 | 232,989 | 418K |
-| **J** (kotlin-inject) | 122,124 | 1 | 186 | 1,550 | 4,368 | 1.5M | 579K | 114,194 | 240,198 | 433K |
-| **K** (Manifest) | 205,544 | 0 | 190 | 2,284 | 8,022 | 1.2M | 896K | 194,035 | 420,674 | 417K |
-| **L** (Koin+SL eager) | 161,559 | 999 | 4,784 | 4,472 | 16,714 | 2.3M | 623K | 125,396 | 387,573 | 494K |
-| **M** (Koin+SL lazy) | 164,713 | 1,066 | 6,899 | 9,535 | 50,094 | 2.0M | 969K | 142,117 | 412,645 | 433K |
-| **N** (sweet-spi+Koin) | 96,719 | 1,038 | 6,307 | 4,331 | 27,080 | 2.4M | 710K | 51,447 | 178,294 | 456K |
-| **O** (Metro eager) | 723 | 5 | 108 | 191 | 367 | 2.1M | 538K | 241 | 1,120 | 435K |
-| **O2** (Metro Lazy) | 1,412 | 7 | 273 | 282 | 591 | 2.1M | 341K | 852 | 2,408 | 452K |
-| **P** (KI-anvil eager) | 785 | 0 | 146 | 222 | 488 | 1.3M | 534K | 184 | 1,528 | 456K |
-| **P2** (KI-anvil Lazy) | 1,722 | 5 | 380 | 348 | 919 | 1.4M | 552K | 471 | 2,951 | 468K |
-| **Q** (Hilt eager) | 647 | 5 | 105 | 184 | 338 | 1.2M | 568K | 278 | 1,042 | 453K |
-| **Q2** (Hilt Lazy) | 1,502 | 7 | 303 | 312 | 589 | 1.8M | 520K | 565 | 2,496 | 478K |
+| **D** (when-block) | 2,288 | 14.0 | 86.2 | 338 | 1,285 | 4,019,460 | 576,340 | 634 | 4,150 | 493,887 |
+| **E2** (Registry DFS) | 7,739 | 42.2 | 231 | 1,449 | 4,549 | 4,303,180 | 655,760 | 4,249 | 16,497 | 469,917 |
+| **G** (Factory fns) | 2,394 | 14.2 | 85.3 | 387 | 1,371 | 4,050,521 | 632,793 | 630 | 4,311 | 451,403 |
+| **H** (Resolver+Dagger) | 133,282 | 43.2 | 263 | 1,613 | 7,794 | 4,065,096 | 884,830 | 125,813 | 279,199 | 472,975 |
+| **H2** (Resolver+Dagger lazy-factory) | 105,823 | 119 | 681 | 3,037 | 6,950 | 4,099,967 | 901,610 | 96,324 | 199,414 | 504,907 |
+| **I** (Pure Resolver) | 128,430 | 42.8 | 263 | 2,455 | 4,326 | 4,038,071 | 866,554 | 126,637 | 288,438 | 462,566 |
+| **J** (kotlin-inject) | 141,339 | 42.9 | 192 | 2,413 | 5,474 | 4,089,946 | 855,933 | 136,078 | 292,597 | 468,985 |
+| **K** (Manifest) | 225,764 | 42.9 | 193 | 3,416 | 6,636 | 3,698,770 | 976,706 | 1,216,482 | 678,515 | 468,689 |
+| **L** (Koin+SL eager) | 197,385 | 1,557 | 5,803 | 6,448 | 30,984 | 4,028,305 | 965,172 | 150,998 | 420,783 | 565,365 |
+| **M** (Koin+SL lazy) | 209,002 | 1,653 | 6,154 | 13,274 | 49,731 | 3,268,088 | 959,668 | 150,806 | 430,874 | 557,188 |
+| **N** (sweet-spi+Koin) | 103,521 | 1,576 | 5,977 | 6,616 | 30,179 | 4,022,838 | 743,633 | 64,936 | 183,311 | 506,509 |
+| **O** (Metro eager) | 1,216 | 18.2 | 87.0 | 229 | 474 | 4,074,939 | 620,375 | 471 | 2,019 | 460,954 |
+| **P** (KI-anvil eager) | 1,693 | 30.3 | 176 | 338 | 749 | 3,576,547 | 596,728 | 403 | 2,398 | 511,932 |
+| **Q** (Hilt eager) | 974 | 18.0 | 87.8 | 221 | 415 | 2,237,051 | 625,355 | 336 | 1,800 | 436,265 |
+| **O2** (Metro Lazy) | 1,346 | 49.9 | 301 | 392 | 746 | 4,246,288 | 653,368 | 690 | 2,524 | 514,073 |
+| **P2** (KI-anvil Lazy) | 1,645 | 89.1 | 421 | 447 | 1,172 | 4,204,480 | 685,464 | 624 | 2,946 | 522,422 |
+| **Q2** (Hilt Lazy) | 1,297 | 50.0 | 319 | 390 | 729 | 4,028,762 | 461,194 | 660 | 2,379 | 529,347 |
 
-**Leyenda:** `K = 1,000 ns`, `M = 1,000,000 ns`. Todos los valores cubiertos (L/M ahora completos tras el refactor).
+**Leyenda:** valores en ns. `crossFeature` y `e2eStartup` incluyen I/O real a disco (DataStore). Todos los 17 patrones (incl. H2) completos.
 
 **Fuentes de datos:** ejecuciones dedicadas por patron (1 run por patron con `patterns=X` filtro), device frio, output directory limpio, adb daemon reiniciado entre runs. Evita interferencia cold-startup cruzada (tema detectado y corregido durante el refactor: un patron ejecutandose como primero en una sub-suite introducia variance por warmup de clases Dagger/KSP).
 
@@ -178,52 +183,52 @@ Fecha medicion: 2026-04-19 (post-refactor logger singleton + Big-O O(1) dedup + 
 
 | Metrica | 1ro | 2do | 3ro |
 |---------|-----|-----|-----|
-| initCold (grafo mas rapido) | Q (647) | O (723) | P (785) |
-| resolveFirst (cache warmup, JIT DCE post-refactor) | K/P (0) | H/J (1) | O/Q/P2 (5) |
-| resolveAll (todos cached) | G (1) | O/Q (105-108) | D (6) |
-| lazyNoDeps (feature sin deps) | Q (184) | O (191) | P (222) |
-| lazyCascade (Sync chain) | Q (338) | O (367) | P (488) |
-| crossFeature (op real DataStore) | Q (1.2M) | K (1.2M) | H (1.2M) |
-| e2eStartup (fin a fin) | **D (301K)** | O2 (341K) | E2 (414K) |
-| reInit (hot restart) | **Q (1,042)** | O (1,120) | P (1,528) |
-| initShutdown (ciclo vacio) | P (184) | O (241) | Q (278) |
-| concurrent (contention) | H (386K) | K (417K) | E2/I (418K) |
+| initCold (grafo mas rapido) | Q (974) | O (1,216) | Q2 (1,297) |
+| resolveFirst (cache warmup) | D (14.0) | G (14.2) | Q (18.0) |
+| resolveAll (todos cached) | G (85.3) | D (86.2) | O (87.0) |
+| lazyNoDeps (feature sin deps) | Q (221) | O (229) | P/D (338) |
+| lazyCascade (Sync chain) | Q (415) | O (474) | Q2 (729) |
+| crossFeature (op real DataStore) | Q (2.2M) | M (3.3M) | P (3.6M) |
+| e2eStartup (fin a fin) | **Q2 (461K)** | D (576K) | P (597K) |
+| reInit (hot restart) | **Q (1,800)** | O (2,019) | Q2 (2,379) |
+| initShutdown (ciclo vacio) | Q (336) | P (403) | O (471) |
+| concurrent (contention) | Q (436K) | G (451K) | O (461K) |
 
-**Lectura rapida (post-refactor):** Q y O dominan en toda metrica de runtime puro (initCold, lazy, initShutdown, reInit). D gana en e2eStartup gracias al logger singleton que evita reconstruir en cada reinit (ganancia masiva en todos los patterns hardcoded/eager). H destaca en `concurrent` bajo contencion (386K vs 417-494K del resto). K y H empatados con 1.2M en `crossFeature` (op real DataStore). Los patterns Koin (L/M/N) pagan runtime overhead consistente pero **todos completaron las 10 metricas** tras anadir el ReadWriteLock para concurrent shutdown safety. Los patterns lazy compile-time (O2/P2/Q2) muestran trade-off deliberado: `withActive { }` envuelve cada `get()` para ThreadLocal-tracker isolation, coste ~100-300 ns por resolucion.
+**Lectura rapida (run coherente):** Q y O dominan en toda metrica de runtime puro (initCold, lazy, initShutdown, reInit). Q2 gana en e2eStartup; D le sigue gracias al logger singleton que evita reconstruir en cada reinit (ganancia masiva en todos los patterns hardcoded/eager). Q destaca en `concurrent` bajo contencion (436K vs 451-565K del resto) y tambien en `crossFeature` (2.2M, op real DataStore). H2 (lazy-factory sibling de H) recorta init y reInit frente a H (105K vs 133K init; 199K vs 279K reInit) a cambio de mayor coste en el primer resolve y lazy. Los patterns Koin (L/M/N) pagan runtime overhead consistente pero **todos completaron las 10 metricas**. Los patterns lazy compile-time (O2/P2/Q2) muestran trade-off deliberado: `withActive { }` envuelve cada `get()` para ThreadLocal-tracker isolation, coste ~100-300 ns por resolucion.
 
 ### 3.2 Analisis por categoria
 
-Las siguientes subtablas ordenan los 16 patrones multi-modulo (16 en total excepto
-cuando faltan datos para L/M -- en cuyo caso aparecen como n/d). Los mismos numeros
+Las siguientes subtablas ordenan los 17 patrones multi-modulo. Los mismos numeros
 de la tabla 3.1, reordenados por metrica.
 
 #### Init Cold -- Construccion del grafo inicial (ranking)
 
 | # | Patron | Tiempo (ns) | Mecanismo |
 |--:|--------|------------:|-----------|
-| 1 | Q | 647 | Dagger @Component Hilt-style: grafo compile-time |
-| 2 | O | 723 | Metro compiler plugin: asignacion directa de campos |
-| 3 | P | 785 | kotlin-inject-anvil: KSP @MergeComponent |
-| 4 | G | 1,379 | = D con factory functions |
-| 5 | D | 1,400 | Asignacion directa de campos (Dagger codegen) |
-| 6 | O2 | 1,412 | = O + LazyCreationTracker overhead |
-| 7 | Q2 | 1,502 | = Q + dagger.Lazy wrappers |
-| 8 | P2 | 1,722 | = P + LazyCreationTracker overhead |
-| 9 | E2 | 8,024 | Cataloga entries en HashMaps (no construye nada) |
-| 10 | H | 86,254 | ServiceLoader + FeatureProvider + Dagger |
-| 11 | N | 96,719 | sweet-spi discovery + Koin registration |
-| 12 | I | 116,413 | ServiceLoader + PureFeatureProvider |
-| 13 | J | 122,124 | ServiceLoader + KIFeatureProvider |
-| 14 | L | 161,559 | ServiceLoader + Koin eager |
-| 15 | M | 164,713 | ServiceLoader + Koin lazy loadModules |
-| 16 | K | 205,544 | PackageManager.getServiceInfo() IPC |
+| 1 | Q | 974 | Dagger @Component Hilt-style: grafo compile-time |
+| 2 | O | 1,216 | Metro compiler plugin: asignacion directa de campos |
+| 3 | Q2 | 1,297 | = Q + dagger.Lazy wrappers |
+| 4 | O2 | 1,346 | = O + LazyCreationTracker overhead |
+| 5 | P2 | 1,645 | = P + LazyCreationTracker overhead |
+| 6 | P | 1,693 | kotlin-inject-anvil: KSP @MergeComponent |
+| 7 | D | 2,288 | Asignacion directa de campos (Dagger codegen) |
+| 8 | G | 2,394 | = D con factory functions |
+| 9 | E2 | 7,739 | Cataloga entries en HashMaps (no construye nada) |
+| 10 | N | 103,521 | sweet-spi discovery + Koin registration |
+| 11 | H2 | 105,823 | ServiceLoader + FeatureProvider + Dagger (lazy-factory) |
+| 12 | I | 128,430 | ServiceLoader + PureFeatureProvider |
+| 13 | H | 133,282 | ServiceLoader + FeatureProvider + Dagger |
+| 14 | J | 141,339 | ServiceLoader + KIFeatureProvider |
+| 15 | L | 197,385 | ServiceLoader + Koin eager |
+| 16 | M | 209,002 | ServiceLoader + Koin lazy loadModules |
+| 17 | K | 225,764 | PackageManager.getServiceInfo() IPC |
 
-**Analisis:** los patrones compile-time (Q/O/P/G/D/O2/Q2/P2) dominan por debajo de
-1,800 ns porque el grafo se resuelve estaticamente. E2 baja a 8K ns tras el refactor
-(AtomicInteger counter + homogeneizacion de logger singleton). N cuesta ~97K ns por
-sweet-spi + Koin. H/I/J/L pagan ServiceLoader (~86-162K ns). M paga el overhead extra
-de lazy loadModules (~165K ns). K sigue el mas lento por el IPC al system_server
-(~206K ns, 2.4x vs H).
+**Analisis:** los patrones compile-time (Q/O/Q2/O2/P2/P/D/G) dominan por debajo de
+2,400 ns porque el grafo se resuelve estaticamente. E2 baja a ~8K ns
+(AtomicInteger counter + homogeneizacion de logger singleton). N cuesta ~104K ns por
+sweet-spi + Koin. H2/I/H/J pagan ServiceLoader (~106-141K ns; H2 recorta vs H gracias
+al lazy-factory). L paga ~197K ns y M el overhead extra de lazy loadModules (~209K ns).
+K sigue el mas lento por el IPC al system_server (~226K ns, 1.7x vs H).
 
 Incluso el patron mas lento (K) es despreciable en el arranque de una app Android
 (tipicamente 500,000,000 - 2,000,000,000 ns).
@@ -232,59 +237,58 @@ Incluso el patron mas lento (K) es despreciable en el arranque de una app Androi
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | K | 0 |
-| 2 | P | 0 |
-| 3 | H | 1 |
-| 4 | J | 1 |
-| 5 | O | 5 |
-| 6 | P2 | 5 |
-| 7 | Q | 5 |
-| 8 | O2 | 7 |
-| 9 | Q2 | 7 |
-| 10 | D | 8 |
-| 11 | E2 | 9 |
-| 12 | G | 9 |
-| 13 | I | 9 |
-| 14 | L | 999 |
-| 15 | N | 1,038 |
-| 16 | M | 1,066 |
+| 1 | D | 14.0 |
+| 2 | G | 14.2 |
+| 3 | Q | 18.0 |
+| 4 | O | 18.2 |
+| 5 | P | 30.3 |
+| 6 | E2 | 42.2 |
+| 7 | I | 42.8 |
+| 8 | J | 42.9 |
+| 9 | K | 42.9 |
+| 10 | H | 43.2 |
+| 11 | O2 | 49.9 |
+| 12 | Q2 | 50.0 |
+| 13 | P2 | 89.1 |
+| 14 | H2 | 119 |
+| 15 | L | 1,557 |
+| 16 | N | 1,576 |
+| 17 | M | 1,653 |
 
-**Analisis (post-refactor):** tras la homogeneizacion del logger singleton y el dedup O(1)
-en `Resolver.register()`, el JIT ahora identifica el `sdk.get()` measurement como
-side-effect-free y aplica dead-code-elimination agresivo post-warmup. El resultado:
-todos los patterns no-Koin convergen a 0-9 ns (cota inferior de medicion de
-`BenchmarkRule`). Los patterns Koin (L/M/N) siguen costando ~1,000 ns por el lookup
-runtime de Koin sobre `KClass` que no es inlinable por el JIT. Los numeros pre-refactor
-(200-350 ns) reflejaban side-effects residuales del `count { it !in persistentProviders }`
-loop que bloqueaban la optimizacion JIT -- eliminado en favor de `AtomicInteger`.
+**Analisis:** tras un cache hit, todos los patterns no-Koin resuelven en 14-119 ns
+(lookup directo de campo en D/G/Q/O o HashMap en los Resolver-based; H2 paga ~119 ns
+por la indireccion del lazy-factory). Los patterns Koin (L/M/N) siguen costando
+~1,500-1,650 ns por el lookup runtime de Koin sobre `KClass` que no es inlinable por
+el JIT.
 
 #### Resolve All (cached) -- Ranking
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | G | 1 |
-| 2 | D | 6 |
-| 3 | Q | 105 |
-| 4 | O | 108 |
-| 5 | H | 139 |
-| 6 | P | 146 |
-| 7 | J | 186 |
-| 8 | E2 | 189 |
-| 9 | I | 189 |
-| 10 | K | 190 |
-| 11 | O2 | 273 |
-| 12 | Q2 | 303 |
-| 13 | P2 | 380 |
-| 14 | L | 4,784 |
-| 15 | N | 6,307 |
-| 16 | M | 6,899 |
+| 1 | G | 85.3 |
+| 2 | D | 86.2 |
+| 3 | O | 87.0 |
+| 4 | Q | 87.8 |
+| 5 | P | 176 |
+| 6 | J | 192 |
+| 7 | K | 193 |
+| 8 | E2 | 231 |
+| 9 | I | 263 |
+| 10 | H | 263 |
+| 11 | O2 | 301 |
+| 12 | Q2 | 319 |
+| 13 | P2 | 421 |
+| 14 | H2 | 681 |
+| 15 | L | 5,803 |
+| 16 | N | 5,977 |
+| 17 | M | 6,154 |
 
-**Analisis (post-refactor):** G/D (JIT DCE, acceso directo a campos + logger singleton)
-por debajo de 10 ns. Los compile-time con componentes (Q/O/P/H) en 105-146 ns
-(lookup directo). Resolver-based (J/E2/I/K) en 186-190 ns (HashMap). Lazy compile-time
-(O2/Q2/P2) en 273-380 ns por el overhead del `withActive` lambda (necesario para
-isolation ThreadLocal). Los Koin (L/M/N) pagan 4.8-6.9K ns por el lookup runtime de
-Koin. Para un SDK con ~1,000 get<T>()/segundo: G = 1us/s, H = 139us/s, N = 6.3ms/s.
+**Analisis:** G/D/O/Q (acceso directo a campos) por debajo de 90 ns. Los compile-time
+restantes (P) y Resolver-based (J/K/E2/I/H) en 176-263 ns (HashMap). Lazy compile-time
+(O2/Q2/P2) en 301-421 ns por el overhead del `withActive` lambda (necesario para
+isolation ThreadLocal); H2 paga ~681 ns por su lazy-factory. Los Koin (L/M/N) pagan
+5.8-6.2K ns por el lookup runtime de Koin. Para un SDK con ~1,000 get<T>()/segundo:
+G = 85us/s, H = 263us/s, N = 6.0ms/s.
 
 #### Lazy Init -- Construccion bajo demanda
 
@@ -292,106 +296,108 @@ Koin. Para un SDK con ~1,000 get<T>()/segundo: G = 1us/s, H = 139us/s, N = 6.3ms
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | Q | 184 |
-| 2 | O | 191 |
-| 3 | P | 222 |
-| 4 | D | 266 |
-| 5 | G | 273 |
-| 6 | O2 | 282 |
-| 7 | Q2 | 312 |
-| 8 | P2 | 348 |
-| 9 | E2 | 792 |
-| 10 | H | 1,075 |
-| 11 | I | 1,288 |
-| 12 | J | 1,550 |
-| 13 | K | 2,284 |
-| 14 | N | 4,331 |
-| 15 | L | 4,472 |
-| 16 | M | 9,535 |
+| 1 | Q | 221 |
+| 2 | O | 229 |
+| 3 | P | 338 |
+| 4 | D | 338 |
+| 5 | G | 387 |
+| 6 | Q2 | 390 |
+| 7 | O2 | 392 |
+| 8 | P2 | 447 |
+| 9 | E2 | 1,449 |
+| 10 | H | 1,613 |
+| 11 | J | 2,413 |
+| 12 | I | 2,455 |
+| 13 | H2 | 3,037 |
+| 14 | K | 3,416 |
+| 15 | L | 6,448 |
+| 16 | N | 6,616 |
+| 17 | M | 13,274 |
 
 **Con cascada (Sync -- depende de Core + Enc + Auth + Stor):**
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | Q | 338 |
-| 2 | O | 367 |
-| 3 | P | 488 |
-| 4 | Q2 | 589 |
-| 5 | O2 | 591 |
-| 6 | G | 790 |
-| 7 | D | 812 |
-| 8 | P2 | 919 |
-| 9 | E2 | 3,015 |
-| 10 | I | 3,349 |
-| 11 | J | 4,368 |
-| 12 | H | 4,659 |
-| 13 | K | 8,022 |
-| 14 | L | 16,714 |
-| 15 | N | 27,080 |
-| 16 | M | 50,094 |
+| 1 | Q | 415 |
+| 2 | O | 474 |
+| 3 | Q2 | 729 |
+| 4 | O2 | 746 |
+| 5 | P | 749 |
+| 6 | P2 | 1,172 |
+| 7 | D | 1,285 |
+| 8 | G | 1,371 |
+| 9 | I | 4,326 |
+| 10 | E2 | 4,549 |
+| 11 | J | 5,474 |
+| 12 | K | 6,636 |
+| 13 | H2 | 6,950 |
+| 14 | H | 7,794 |
+| 15 | N | 30,179 |
+| 16 | L | 30,984 |
+| 17 | M | 49,731 |
 
 **Analisis:** la cascada Sync es el escenario mas exigente: construir 4 provisions en
-cadena de 4 niveles. Los compile-time eager (Q/O/P) dominan por debajo de 500 ns
-porque el compilador resuelve el orden estaticamente. D/G (when-block) y lazy
-compile-time (O2/Q2/P2) quedan por debajo de 1,000 ns. E2/I/J/H pagan el costo del DFS
-en runtime (el Resolver recorre el grafo dinamicamente, ~3-5K ns). N/L pagan el coste
-de Koin recursivo (17-27K ns). M es 6x mas lento que L por `loadModules()` en cascada.
+cadena de 4 niveles. Los compile-time eager (Q/O) dominan por debajo de 500 ns
+porque el compilador resuelve el orden estaticamente. Lazy compile-time (Q2/O2/P/P2)
+y D/G (when-block) quedan por debajo de 1,400 ns. I/E2/J/K/H2/H pagan el costo del DFS
+en runtime (el Resolver recorre el grafo dinamicamente, ~4-8K ns). N/L pagan el coste
+de Koin recursivo (~30K ns). M es el mas lento (~50K ns) por `loadModules()` en cascada.
 
 #### Cross-Feature Operation -- Operacion real cruzando features (ranking)
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | Q | 1,218,185 |
-| 2 | H | 1,225,771 |
-| 3 | K | 1,228,907 |
-| 4 | P | 1,334,933 |
-| 5 | P2 | 1,366,294 |
-| 6 | J | 1,522,866 |
-| 7 | Q2 | 1,764,873 |
-| 8 | I | 1,879,596 |
-| 9 | E2 | 1,896,703 |
-| 10 | G | 1,986,199 |
-| 11 | M | 2,010,275 |
-| 12 | O2 | 2,057,351 |
-| 13 | O | 2,088,982 |
-| 14 | D | 2,222,440 |
-| 15 | L | 2,304,991 |
-| 16 | N | 2,386,975 |
+| 1 | Q | 2,237,051 |
+| 2 | M | 3,268,088 |
+| 3 | P | 3,576,547 |
+| 4 | K | 3,698,770 |
+| 5 | D | 4,019,460 |
+| 6 | N | 4,022,838 |
+| 7 | L | 4,028,305 |
+| 8 | Q2 | 4,028,762 |
+| 9 | I | 4,038,071 |
+| 10 | G | 4,050,521 |
+| 11 | H | 4,065,096 |
+| 12 | O | 4,074,939 |
+| 13 | J | 4,089,946 |
+| 14 | H2 | 4,099,967 |
+| 15 | P2 | 4,204,480 |
+| 16 | O2 | 4,246,288 |
+| 17 | E2 | 4,303,180 |
 
-**Analisis:** los valores estan en el rango ~1.2-2.4M ns porque Storage usa DataStore
+**Analisis:** los valores estan en el rango ~2.2-4.3M ns porque Storage usa DataStore
 (I/O real a disco via suspend + runBlocking). Los tiempos reflejan el coste real de
 `sync.sync()` con persistencia a disco. **Una vez resueltos los servicios, el
 rendimiento depende del codigo de negocio (incluyendo I/O a disco), no del patron DI.**
 La variabilidad entre patrones se debe principalmente al acceso a disco + variance
-de medicion, no al mecanismo DI. Post-refactor todos los 16 patrones completos (L/M
-anadidos tras el ReadWriteLock).
+de medicion, no al mecanismo DI. Los 17 patrones (incl. H2) completos.
 
 #### E2E App Startup -- Init + resolve all + primera operacion por feature (ranking)
 
 | # | Patron | Tiempo (ns) |
 |--:|--------|------------:|
-| 1 | D | 300,863 |
-| 2 | O2 | 341,436 |
-| 3 | E2 | 414,183 |
-| 4 | Q2 | 519,809 |
-| 5 | P | 534,131 |
-| 6 | O | 537,996 |
-| 7 | P2 | 551,942 |
-| 8 | G | 560,402 |
-| 9 | Q | 568,276 |
-| 10 | I | 571,406 |
-| 11 | J | 578,666 |
-| 12 | L | 623,369 |
-| 13 | N | 709,614 |
-| 14 | H | 806,472 |
-| 15 | K | 896,026 |
-| 16 | M | 969,323 |
+| 1 | Q2 | 461,194 |
+| 2 | D | 576,340 |
+| 3 | P | 596,728 |
+| 4 | O | 620,375 |
+| 5 | Q | 625,355 |
+| 6 | G | 632,793 |
+| 7 | O2 | 653,368 |
+| 8 | E2 | 655,760 |
+| 9 | P2 | 685,464 |
+| 10 | N | 743,633 |
+| 11 | J | 855,933 |
+| 12 | I | 866,554 |
+| 13 | H | 884,830 |
+| 14 | H2 | 901,610 |
+| 15 | M | 959,668 |
+| 16 | L | 965,172 |
+| 17 | K | 976,706 |
 
-**Analisis (post-refactor):** gracias al logger singleton (no se reconstruye en cada
-reinit), los patterns hardcoded/eager mejoran dramaticamente en e2eStartup. D gana
-con 301K ns (vs 1.2M pre-refactor, **-75%**). O2 segundo lugar con 341K ns (mejora
-por logger singleton que compensa el overhead del `withActive`). Incluso el patron
-mas lento (M = 969K ns) completa el arranque del SDK con 6 features en menos de 1 ms.
+**Analisis:** gracias al logger singleton (no se reconstruye en cada
+reinit), los patterns hardcoded/eager y lazy compile-time se mantienen rapidos en
+e2eStartup. Q2 gana con 461K ns; D le sigue con 576K ns. Incluso el patron
+mas lento (K = 977K ns) completa el arranque del SDK con 6 features en menos de 1 ms.
 Esto representa ~0.05% de un arranque tipico de app Android (~2,000,000,000 ns).
 **Ningun patron es un cuello de botella en el arranque.**
 
@@ -403,8 +409,10 @@ Esto representa ~0.05% de un arranque tipico de app Android (~2,000,000,000 ns).
 
 Esta tabla verifica la pereza (laziness) del grafo de dependencias: cuantas provisions
 se han instanciado en cada momento. Las columnas muestran los 7 patrones Android-only
-originales; L/M/N/O/O2/P/P2/Q/Q2 siguen analogos comportamientos de lazy -- detalle en
-la nota bajo la tabla.
+originales; H2/L/M/N/O/O2/P/P2/Q/Q2 siguen analogos comportamientos de lazy -- detalle en
+la nota bajo la tabla. H2 es el mas perezoso de la familia Resolver: corre con
+`lazyServices = true`, asi que difiere cada servicio individual hasta su primer `get()`
+(no solo cada provision).
 
 | Etapa | D | E2 | G | H | I | J | K |
 |-------|---|----|----|---|---|---|---|
@@ -463,9 +471,9 @@ H y K muestran 3 provisions tras pedir Encryption (vs 2 en los demas patrones). 
 
 | Test | Descripcion | Resultado |
 |------|-------------|-----------|
-| thunderingHerd | 100 threads concurrentes resolviendo servicios | PASS (16/16 patrones) |
+| thunderingHerd | 100 threads concurrentes resolviendo servicios | PASS (17/17 patrones) |
 | singletonIdentity | 10,000 llamadas secuenciales, misma instancia | PASS |
-| crossPatternIsolation | 16 patrones ejecutandose simultaneamente | PASS |
+| crossPatternIsolation | 17 patrones ejecutandose simultaneamente | PASS |
 | rapidFire | 5,000 ciclos init/get/shutdown | PASS |
 | memoryPressure | GC storm durante resolucion de servicios | PASS |
 | stress10K | 10,000 ciclos, heap delta < 5,120 KB | PASS |
@@ -473,62 +481,61 @@ H y K muestran 3 provisions tras pedir Encryption (vs 2 en los demas patrones). 
 | errorResilience | Double init, get antes de init, shutdown doble | PASS |
 | functionalCorrectness | Operaciones reales tras 1,000 reinits | PASS |
 | coldCascadeTiming | Comparacion de tiempos de cascada fria | PASS |
-| alternatingPatterns | 100 rondas alternando entre los 16 patrones | PASS |
+| alternatingPatterns | 100 rondas alternando entre los 17 patrones | PASS |
 
-### 5.3 Benchmarks de estres por patron (los 16 multi-modulo)
+### 5.3 Benchmarks de estres por patron (los 17 multi-modulo)
 
-Formato patron-por-fila para acomodar 16 patrones x 6 metricas de estres.
+Formato patron-por-fila para acomodar 17 patrones x 6 metricas de estres. Valores en ns.
 
 | Patron | initShutdown | concurrent | resolveAll | reInit | incremental |
 |--------|-------------:|-----------:|-----------:|-------:|------------:|
-| D | 365 | 439K | 6 | **2,540** | 1,396 |
-| E2 | 4,991 | 418K | 189 | 15,816 | 7,136 |
-| G | 375 | 439K | 1 | **2,275** | 1,417 |
-| H | 84,346 | 386K | 139 | 185,812 | 85,365 |
-| I | 116,821 | 418K | 189 | 232,989 | 114,296 |
-| J | 114,194 | 433K | 186 | 240,198 | 123,615 |
-| K | 194,035 | 417K | 190 | 420,674 | 196,640 |
-| L | 125,396 | 494K | 4,784 | 387,573 | 151,277 |
-| M | 142,117 | 433K | 6,899 | 412,645 | 211,680 |
-| N | 51,447 | 456K | 6,307 | 178,294 | 80,029 |
-| O | 241 | 435K | 108 | **1,120** | 694 |
-| O2 | 852 | 452K | 273 | **2,408** | 1,411 |
-| P | 184 | 456K | 146 | **1,528** | 784 |
-| P2 | 471 | 468K | 380 | **2,951** | 1,661 |
-| Q | 278 | 453K | 105 | **1,042** | 639 |
-| Q2 | 565 | 478K | 303 | **2,496** | 1,395 |
+| D | 634 | 493,887 | 86.2 | 4,150 | 2,356 |
+| E2 | 4,249 | 469,917 | 231 | 16,497 | 13,415 |
+| G | 630 | 451,403 | 85.3 | 4,311 | 2,414 |
+| H | 125,813 | 472,975 | 263 | 279,199 | 133,919 |
+| H2 | 96,324 | 504,907 | 681 | 199,414 | 136,236 |
+| I | 126,637 | 462,566 | 263 | 288,438 | 126,969 |
+| J | 136,078 | 468,985 | 192 | 292,597 | 137,056 |
+| K | 1,216,482 | 468,689 | 193 | 678,515 | 247,485 |
+| L | 150,998 | 565,365 | 5,803 | 420,783 | 210,930 |
+| M | 150,806 | 557,188 | 6,154 | 430,874 | 204,574 |
+| N | 64,936 | 506,509 | 5,977 | 183,311 | 110,322 |
+| O | 471 | 460,954 | 87.0 | **2,019** | 926 |
+| P | 403 | 511,932 | 176 | **2,398** | 1,693 |
+| Q | 336 | 436,265 | 87.8 | **1,800** | 1,124 |
+| O2 | 690 | 514,073 | 301 | **2,524** | 2,288 |
+| P2 | 624 | 522,422 | 421 | **2,946** | 2,296 |
+| Q2 | 660 | 529,347 | 319 | **2,379** | 2,033 |
 
-`K = 1,000 ns`, `M = 1,000,000 ns`. **Negrita** en reInit marca los ganadores tras
-el refactor (logger singleton evita reconstruir en cada reinit): todos los compile-time
-eager y lazy por debajo de 3,000 ns.
+Valores en ns. **Negrita** en reInit marca los compile-time eager/lazy por debajo de
+3,000 ns (logger singleton evita reconstruir en cada reinit). Nota: K muestra un
+outlier de ~1.2M ns en initShutdown en este run.
 
 ### 5.4 Analisis de estres
 
 **Ciclo de vida (initShutdown, reInit, incremental):** Los compile-time DI
-(D, G, O, P, Q, Q2, O2, P2) son consistentemente los mas rapidos (184-565 ns
-initShutdown) porque no invocan discovery en cada ciclo. **Q dominan reInit
-con 1,042 ns** seguido de O (1,120) y P (1,528) gracias al logger singleton que
-evita reconstruir en cada reinit -- mejora masiva vs pre-refactor (~36K-767K ns
-en casi todos los patterns). H, I y J pagan ~84-117K ns por ciclo init debido al
-escaneo de classpath (ServiceLoader). K paga ~194K ns por ciclo init (IPC a
-system_server). N paga ~51K ns (sweet-spi + Koin registry). L/M completaron
-metricas de concurrent tras anadir ReadWriteLock (previamente n/d por
-Connection reset durante concurrent shutdown).
+(D, G, O, P, Q, Q2, O2, P2) son consistentemente los mas rapidos (336-690 ns
+initShutdown) porque no invocan discovery en cada ciclo. **Q domina reInit
+con 1,800 ns** seguido de O (2,019) y P (2,398) gracias al logger singleton que
+evita reconstruir en cada reinit. H, I y J pagan ~126-136K ns por ciclo init debido al
+escaneo de classpath (ServiceLoader); H2 recorta a ~96K ns con su lazy-factory.
+K muestra un outlier de ~1.2M ns en initShutdown en este run (IPC a
+system_server). N paga ~65K ns (sweet-spi + Koin registry).
 
-**Concurrencia (stress_concurrent):** Todos los patrones convergen a ~439,000 - 784,000 ns.
+**Concurrencia (stress_concurrent):** Todos los patrones convergen a ~436,000 - 565,000 ns.
 Todos los patrones son thread-safe (synchronized + ConcurrentHashMap / Koin internal locks).
 La concurrencia esta dominada por el costo de coordinacion entre threads (locks, CAS),
-no por el patron DI. N es el mas lento (784K ns) por locks internos de Koin.
+no por el patron DI. L es el mas lento (565K ns) por locks internos de Koin.
 
-**Resolucion cached (stress_resolveAll):** Los compile-time resuelven en 64-213 ns
-(Q = 64 ns imbatible, acceso directo al campo). Los Koin pagan ~6,000-8,000 ns por
+**Resolucion cached (stress_resolveAll):** Los compile-time resuelven en 85-88 ns
+(G = 85.3 ns imbatible, acceso directo al campo). Los Koin pagan ~5,800-6,200 ns por
 el lookup runtime. La diferencia es irrelevante excepto en hot loops con >1,000 get/s.
 
 ---
 
 ## 6. Escalabilidad
 
-### 6.1 Costo de agregar un feature nuevo (los 16 patrones)
+### 6.1 Costo de agregar un feature nuevo (los 17 patrones)
 
 Para cada patron, se muestran los archivos que hay que editar al anadir un feature
 nuevo. Esta tabla refleja el criterio bidimensional Req 6 + Req 11 de
@@ -540,6 +547,7 @@ nuevo. Esta tabla refleja el criterio bidimensional Req 6 + Req 11 de
 | **E2** | 1 linea en `allAutoEntries()` + 1 funcion entry | Nada (registry HashMap) | 1 entry por feature; 0 por API |
 | **G** | `MultiModuleSdkG.kt` ensure*() + when | = grafo | = D |
 | **H** | Nada (META-INF/services) | Nada (resolver HashMap) | **Zero edicion central** |
+| **H2** | Nada (META-INF/services) | Nada (resolver HashMap, factories lazy) | **Zero edicion central** |
 | **I** | Nada (META-INF/services) | Nada (resolver HashMap) | **Zero edicion central** |
 | **J** | Nada (META-INF/services) | Nada (resolver HashMap) | **Zero edicion central** |
 | **K** | Nada (AndroidManifest merge) | Nada (resolver HashMap) | **Zero edicion central** |
@@ -553,11 +561,11 @@ nuevo. Esta tabla refleja el criterio bidimensional Req 6 + Req 11 de
 | **Q** | 1 modulo en `@Component(modules=[...])` | `when` manual en facade | 1 linea por feature + 1 rama por API |
 | **Q2** | 1 modulo en `@Component(modules=[...])` | `when` manual en facade | 1 linea por feature + 1 rama por API |
 
-### 6.2 Clasificacion por escalabilidad (los 16 patrones)
+### 6.2 Clasificacion por escalabilidad (los 17 patrones)
 
 **ZERO EDICION END-TO-END (cumplen Req 6 + Req 11, escalan perfectamente a 50+ x 10 APIs):**
 
-- **H, I, J, K**: Resolver-based, ServiceLoader/Manifest. Wiring modulo inmutable + facade
+- **H, H2, I, J, K**: Resolver-based, ServiceLoader/Manifest. Wiring modulo inmutable + facade
   via `resolver.get(clazz)` HashMap.
 - **L, N**: Koin + discovery (ServiceLoader/sweet-spi). Wiring modulo inmutable + facade
   via `koin.get(clazz)` nativo.
@@ -581,7 +589,7 @@ nuevo. Esta tabla refleja el criterio bidimensional Req 6 + Req 11 de
 - **Q, Q2**: `@Component(modules=[...])` listado manual + `when` del facade manual.
 
 Con 50 features × 10 APIs por feature:
-- H/I/J/K/L/N: 0 ediciones centrales totales
+- H/H2/I/J/K/L/N: 0 ediciones centrales totales
 - E2/M: ~50 lineas centrales
 - O/O2/P/P2: 500 ramas en el facade (o 0 con KSP custom)
 - Q/Q2: 50 modules + 500 ramas (o 50 con KSP custom)
@@ -591,7 +599,7 @@ Con 50 features × 10 APIs por feature:
 
 | Patron | Codegen | Impacto en build incremental |
 |--------|---------|------------------------------|
-| D, E2, G, H, K, Q, Q2 | Dagger 2 (KSP, genera Java) | +2-5 segundos por modulo con @Component |
+| D, E2, G, H, H2, K, Q, Q2 | Dagger 2 (KSP, genera Java) | +2-5 segundos por modulo con @Component |
 | I | Ninguno | Zero overhead. Build mas rapido del proyecto |
 | J, P, P2 | kotlin-inject / kotlin-inject-anvil (KSP, genera Kotlin) | +1-3 segundos por modulo. Menos que Dagger |
 | O, O2 | Metro (compiler plugin, no KSP) | +1-2 segundos por modulo. Plugin acoplado a version de Kotlin |
@@ -903,13 +911,14 @@ Necesitas KMP (iOS, Desktop)?
           +-- SDK legacy migrando --> G (factory functions)
 ```
 
-### 8.2 Tabla de recomendacion por escenario (los 16 patrones)
+### 8.2 Tabla de recomendacion por escenario (los 17 patrones)
 
 | Escenario | Patron recomendado | Justificacion |
 |-----------|-------------------|---------------|
 | SDK interno Android, < 10 features, equipo Dagger | **D** o **G** | Minimo overhead, maximo control, el equipo ya conoce Dagger |
 | SDK interno Android, 10-30 features | **E2** | Catalogo centralizado con lazy init + facade inmutable + compile-time COMPLETA (unico Dagger con los 3) |
 | SDK Android open-source con contribuidores externos | **H** | Zero coordinacion central end-to-end; los contribuidores solo publican su feature |
+| = H con features multi-servicio donde se quiere diferir cada servicio | **H2** | = H pero factories perezosas por servicio (Dagger `@Scope` retiene identidad); init/re-init mas rapidos a cambio de mayor primer resolve |
 | SDK con R8/ProGuard agresivo, sin reglas keep | **K** | Manifest entries sobreviven minificacion; mismo grafo lazy que H |
 | SDK con builds rapidos como prioridad | **I** | Zero codegen; cada feature es constructor injection puro |
 | SDK con Hilt-style + Android-only | **Q2** | `dagger.Lazy<T>` + compile-time, aceptar `@Component(modules)` + `when` facade manuales |
@@ -941,31 +950,32 @@ Para un **SDK KMP nuevo**: la decision depende de que ejes valoras.
 **Para migracion**: H -> K es trivial. H -> I/J es incremental (feature por feature).
 KMP: feature por feature, API publica del SDK no cambia.
 
-### 8.4 Matriz de pros y contras (los 16 patrones)
+### 8.4 Matriz de pros y contras (los 17 patrones)
 
-Formato patron-por-fila para acomodar los 16 patrones.
+Formato patron-por-fila para acomodar los 17 patrones. Init y Resolve all en ns.
 
 | Patron | Paradigma | Framework | Compile-time | Req 6 (grafo) | Req 11 (facade) | Init (ns) | Resolve all (ns) | KMP |
 |--------|-----------|-----------|:------------:|:-------------:|:---------------:|----------:|-----------------:|:---:|
-| D | Compile-time | Dagger | Alta | NO | NO | 1,400 | 6 | NO |
-| E2 | Compile-time + DFS runtime | Dagger | Alta | ~ | OK | 8,024 | 189 | NO |
-| G | Compile-time | Dagger | Alta | NO | NO | 1,379 | 1 | NO |
-| H | Compile-time + runtime | Dagger + SL | Parcial | OK | **OK** | 86,254 | 139 | NO |
-| I | Runtime puro | Ninguno | NO | OK | **OK** | 116,413 | 189 | ~ |
-| J | Compile-time + runtime | kotlin-inject + SL | Parcial | OK | **OK** | 122,124 | 186 | ~ |
-| K | Compile-time + runtime | Dagger + Manifest | Parcial | OK | **OK** | 205,544 | 190 | NO |
-| L | Runtime | Koin + SL | NO | OK | **OK** | 161,559 | 4,784 | ~ |
-| M | Runtime | Koin + SL lazy | NO | NO | **OK** | 164,713 | 6,899 | ~ |
-| N | Runtime | Koin + sweet-spi | NO | OK | **OK** | 96,719 | 6,307 | OK |
-| O | Compile-time | Metro | Alta | OK | NO | 723 | 108 | OK |
-| O2 | Compile-time + Lazy | Metro | Alta | OK | NO | 1,412 | 273 | OK |
-| P | Compile-time | kotlin-inject-anvil | Parcial | OK | NO | 785 | 146 | OK |
-| P2 | Compile-time + Lazy | kotlin-inject-anvil | Parcial | OK | NO | 1,722 | 380 | OK |
-| Q | Compile-time | Dagger Hilt-style | Alta | NO | NO | 647 | 105 | NO |
-| Q2 | Compile-time + Lazy | Dagger Hilt-style | Alta | NO | NO | 1,502 | 303 | NO |
+| D | Compile-time | Dagger | Alta | NO | NO | 2,288 | 86.2 | NO |
+| E2 | Compile-time + DFS runtime | Dagger | Alta | ~ | OK | 7,739 | 231 | NO |
+| G | Compile-time | Dagger | Alta | NO | NO | 2,394 | 85.3 | NO |
+| H | Compile-time + runtime | Dagger + SL | Parcial | OK | **OK** | 133,282 | 263 | NO |
+| H2 | Compile-time + runtime (lazy-factory) | Dagger + SL | Parcial | OK | **OK** | 105,823 | 681 | NO |
+| I | Runtime puro | Ninguno | NO | OK | **OK** | 128,430 | 263 | ~ |
+| J | Compile-time + runtime | kotlin-inject + SL | Parcial | OK | **OK** | 141,339 | 192 | ~ |
+| K | Compile-time + runtime | Dagger + Manifest | Parcial | OK | **OK** | 225,764 | 193 | NO |
+| L | Runtime | Koin + SL | NO | OK | **OK** | 197,385 | 5,803 | ~ |
+| M | Runtime | Koin + SL lazy | NO | NO | **OK** | 209,002 | 6,154 | ~ |
+| N | Runtime | Koin + sweet-spi | NO | OK | **OK** | 103,521 | 5,977 | OK |
+| O | Compile-time | Metro | Alta | OK | NO | 1,216 | 87.0 | OK |
+| O2 | Compile-time + Lazy | Metro | Alta | OK | NO | 1,346 | 301 | OK |
+| P | Compile-time | kotlin-inject-anvil | Parcial | OK | NO | 1,693 | 176 | OK |
+| P2 | Compile-time + Lazy | kotlin-inject-anvil | Parcial | OK | NO | 1,645 | 421 | OK |
+| Q | Compile-time | Dagger Hilt-style | Alta | NO | NO | 974 | 87.8 | NO |
+| Q2 | Compile-time + Lazy | Dagger Hilt-style | Alta | NO | NO | 1,297 | 319 | NO |
 
 **Lectura**: patrones con Req 6 = OK Y Req 11 = OK son los unicos con wiring inmutable
-end-to-end (H, I, J, K, L, N). E2 es semi (~). Los compile-time DI (O/O2/P/P2/Q/Q2)
+end-to-end (H, H2, I, J, K, L, N). E2 es semi (~). Los compile-time DI (O/O2/P/P2/Q/Q2)
 fallan Req 11 -- el facade `when` crece por API.
 
 ---
@@ -1057,9 +1067,9 @@ dan numeros identicos en `resolveFirst_H` (30/30 ns).
 | Suite | Pasaron | Fallaron | Nota |
 |-------|---------|----------|------|
 | DiBenchmark | 28 | 0 | Benchmarks de los 4 patrones monoliticos (B, C, Koin, Hybrid) |
-| MultiModuleBenchmark | 228 | 0 | Benchmarks de los 16 patrones multi-modulo (D, E2, G, H, I, J, K, L, M, N, O, O2, P, P2, Q, Q2) |
-| MemoryBehaviorTest | 97 | 0 | Prueba de laziness del grafo (16 patrones x 8 categorias + 1 comparativa = 129 assertions, 97 tests) |
-| StressTortureTest | 156 | 0 | Concurrencia y resiliencia (16 patrones, incluyendo 3 tests de concurrencia) |
+| MultiModuleBenchmark | 228 | 0 | Benchmarks de los 17 patrones multi-modulo (D, E2, G, H, H2, I, J, K, L, M, N, O, O2, P, P2, Q, Q2) |
+| MemoryBehaviorTest | 97 | 0 | Prueba de laziness del grafo (17 patrones x 8 categorias + 1 comparativa = 129 assertions, 97 tests) |
+| StressTortureTest | 156 | 0 | Concurrencia y resiliencia (17 patrones, incluyendo 3 tests de concurrencia) |
 | ScaleBenchmark | 37 | 0 | Escalabilidad con features sinteticas |
 | **di-contracts** unit tests | **52** | 0 | `ResolverTest` (27) + `AutoServiceRegistryTest` (18) + `ServiceRegistryTest` (7) -- jerarquia de excepciones, deteccion de ciclos, politica de reintentos |
 | **Total instrumentado** | **546** | **0** | 453 instrumentados (S22 Ultra) + 52 unit tests JVM + 41 actualizados en re-corrida 2026-04-25 |

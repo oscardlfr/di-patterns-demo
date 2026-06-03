@@ -1,5 +1,7 @@
 # Resultados de Benchmark -- Patrones Monoliticos
 
+> **Números:** run coherente 2026-06-03 (S22 Ultra, mediana de `timeNs`). Fuente canónica: [`benchmark-summary-s22-ultra.txt`](../benchmark-summary-s22-ultra.txt).
+
 Mediciones de rendimiento para los cuatro patrones monoliticos con benchmark real
 (Dagger B, Dagger C, Koin, Hybrid). El patron A (educativo) no tiene benchmarks
 dedicados porque no ofrece lazy init ni features separadas -- todo esta en un unico
@@ -38,12 +40,12 @@ no contra los Components internos. Esto mide el coste real que experimenta el co
 
 | Test | Dagger B | Dagger C | Koin | Hybrid | Mejor |
 |------|----------|----------|------|--------|-------|
-| **initCold** | ~2,500 ns | ~3,200 ns | ~70,000 ns | ~50,000 ns | Dagger B |
-| **resolveFirst** | 5 ns | 3 ns | 700 ns | 7 ns | Dagger C |
-| **resolveCached (bridge)** | -- | -- | -- | 7 ns | Hybrid |
+| **initCold** | 4,919 ns | 5,809 ns | 75,912 ns | 60,821 ns | Dagger B |
+| **resolveFirst** | 15.0 ns | 39.1 ns | 912 ns | 2.7 ns | Hybrid |
+| **resolveCached (bridge)** | -- | -- | -- | 2.8 ns | Hybrid |
 | **lazyInit noDeps** | 360 ns | 500 ns | ~10,000 ns | -- | Dagger B |
-| **lazyInit cascade** | 1,700 ns | 2,100 ns | ~30,000 ns | -- | Dagger B |
-| **crossFeatureOp** | ~1.2M ns | ~1.7M ns | ~1.3M ns | ~1.3M ns | Hybrid |
+| **lazyInit cascade** | 3,224 ns | 3,563 ns | 31,827 ns | -- | Dagger B |
+| **crossFeatureOp** | 4,178,982 ns | 4,176,516 ns | 4,193,235 ns | 3,428,718 ns | Hybrid |
 
 ### Definicion de cada test
 
@@ -70,10 +72,10 @@ no contra los Components internos. Esto mide el coste real que experimenta el co
 
 | Ranking | Patron | Tiempo | Factor vs mejor |
 |---------|--------|--------|-----------------|
-| 1 | Dagger B | ~2,500 ns | 1.0x |
-| 2 | Dagger C | ~3,200 ns | 1.3x |
-| 3 | Hybrid | ~50,000 ns | 20x |
-| 4 | Koin | ~70,000 ns | 28x |
+| 1 | Dagger B | 4,919 ns | 1.0x |
+| 2 | Dagger C | 5,809 ns | 1.2x |
+| 3 | Hybrid | 60,821 ns | 12.4x |
+| 4 | Koin | 75,912 ns | 15.4x |
 
 Dagger B y C crean Components Dagger (codegen puro, sin reflexion). Los objetos generados
 por KSP son factories directas -- la inicializacion es construccion de objetos Java.
@@ -83,33 +85,33 @@ registro de modulos en HashMaps internos, y resolucion eager de singletons. Hybr
 ademas crea el `SdkBridgeComponent` Dagger, pero este coste es marginal frente al
 de Koin.
 
-**En contexto:** 50,332 ns = ~50 microsegundos. Un `Application.onCreate()` tipico
-tarda 200-500 milisegundos. La inicializacion del SDK es menos del 0.01% del arranque.
+**En contexto:** el peor caso (Koin, 75,912 ns) = ~76 microsegundos. Un `Application.onCreate()`
+tipico tarda 200-500 milisegundos. La inicializacion del SDK es menos del 0.04% del arranque.
 
 ### 3.2 Resolucion de servicios (resolveFirst)
 
 | Ranking | Patron | Tiempo | Factor vs mejor |
 |---------|--------|--------|-----------------|
-| 1 | Hybrid | 2.0 ns | 1.0x |
-| 2 | Dagger B | 7.6 ns | 3.8x |
-| 3 | Dagger C | 24.8 ns | 12.4x |
-| 4 | Koin | 700 ns | 350x |
+| 1 | Hybrid | 2.7 ns | 1.0x |
+| 2 | Dagger B | 15.0 ns | 5.5x |
+| 3 | Dagger C | 39.1 ns | 14.3x |
+| 4 | Koin | 912 ns | 334.2x |
 
 Hybrid gana porque el `@Singleton` de Dagger cachea la instancia en un campo. Acceder
-a un campo es ~2 ns. Dagger B accede a un campo volatil con double-check locking (~7.6 ns).
+a un campo es ~2.7 ns. Dagger B accede a un campo volatil con double-check locking (~15 ns).
 Dagger C itera sobre los `FeatureInitializer` registrados buscando quien provee el
-servicio (~25 ns).
+servicio (~39 ns).
 
-Koin resuelve via HashMap lookup + type matching (~700 ns). Es el mas lento en
+Koin resuelve via HashMap lookup + type matching (~912 ns). Es el mas lento en
 resolucion, pero sigue siendo sub-microsegundo.
 
 ### 3.3 Inicializacion lazy (lazyInit)
 
 | Ranking | Patron | noDeps | cascade |
 |---------|--------|--------|---------|
-| 1 | Dagger B | 277 ns | 1,467 ns |
-| 2 | Dagger C | 341 ns | 2,207 ns |
-| 3 | Koin | 6,477 ns | 20,724 ns |
+| 1 | Dagger B | 277 ns | 3,224 ns |
+| 2 | Dagger C | 341 ns | 3,563 ns |
+| 3 | Koin | 6,477 ns | 31,827 ns |
 
 Lazy init mide la capacidad de anadir features al SDK despues de `init()`. Dagger crea
 un nuevo Component por feature (~277-341 ns). Koin ejecuta `loadModules()` que registra
@@ -126,19 +128,19 @@ con el mismo rendimiento que Koin puro.
 
 | Ranking | Patron | Tiempo | Factor vs mejor |
 |---------|--------|--------|-----------------|
-| 1 | Hybrid | 91,872 ns | 1.0x |
-| 2 | Dagger B | 93,317 ns | 1.02x |
-| 3 | Dagger C | 93,854 ns | 1.02x |
-| 4 | Koin | 126,274 ns | 1.37x |
+| 1 | Hybrid | 3,428,718 ns | 1.0x |
+| 2 | Dagger C | 4,176,516 ns | 1.22x |
+| 3 | Dagger B | 4,178,982 ns | 1.22x |
+| 4 | Koin | 4,193,235 ns | 1.22x |
 
 La operacion `sync.sync()` invoca logica de negocio real (Auth, Storage, Encryption).
-Los patrones monoliticos mantienen crossFeatureOp en el rango ~90,000-120,000 ns porque
-impl-common-d-c sigue usando almacenamiento en memoria (suspend keyword anadido pero sin
-DataStore). Los tiempos son dominados por la logica de negocio, no por la resolucion DI.
+En el run coherente 2026-06-03 los patrones monoliticos muestran crossFeatureOp en el rango
+~3.4-4.2M ns porque la operacion `sync.sync()` ahora atraviesa persistencia real (DataStore,
+I/O a disco). Los tiempos son dominados por la logica de negocio y el I/O, no por la resolucion DI.
 
-**Nota:** Los patrones multi-modulo muestran crossFeatureOp ~1,200,000-1,800,000 ns porque
-Storage usa DataStore (I/O real a disco). La diferencia entre monoliticos y multi-modulo
-no se debe al patron DI sino al mecanismo de almacenamiento subyacente.
+**Nota:** Los patrones multi-modulo muestran crossFeatureOp en el mismo rango (~2.2-4.3M ns)
+por la misma razon: Storage usa DataStore (I/O real a disco). La diferencia entre patrones
+no se debe al framework DI sino al mecanismo de almacenamiento subyacente.
 
 **Conclusion:** Post-init, todos los patrones monoliticos son equivalentes. La eleccion del
 framework DI es invisible en operaciones de negocio.
@@ -149,17 +151,17 @@ framework DI es invisible en operaciones de negocio.
 
 ### 4.1 Rendimiento puro
 
-Dagger B es el patron monolitico mas rapido en inicializacion (1,919 ns) y lazy init
-(277 ns). Hybrid es el mas rapido en resolucion post-init (2.0 ns) gracias al cache
+Dagger B es el patron monolitico mas rapido en inicializacion (4,919 ns) y lazy init
+(277 ns). Hybrid es el mas rapido en resolucion post-init (2.7 ns) gracias al cache
 `@Singleton` de Dagger.
 
 ### 4.2 Diferencias imperceptibles
 
-Todas las diferencias estan por debajo de 1 milisegundo:
+Las diferencias atribuibles al framework DI (init y resolve) estan muy por debajo de 1 milisegundo:
 
-- initCold: 1.9 microsegundos (Dagger B) vs 50 microsegundos (Koin) = 48 microsegundos de diferencia
-- resolveFirst: 2.0 ns (Hybrid) vs 700 ns (Koin) = 698 nanosegundos de diferencia
-- crossFeatureOp: ~92 microsegundos vs ~126 microsegundos = ~34 microsegundos de diferencia
+- initCold: ~4.9 microsegundos (Dagger B) vs ~76 microsegundos (Koin) = ~71 microsegundos de diferencia
+- resolveFirst: 2.7 ns (Hybrid) vs 912 ns (Koin) = ~909 nanosegundos de diferencia
+- crossFeatureOp: ~3.4 ms (Hybrid) vs ~4.2 ms (Koin) = ~0.8 ms de diferencia, dominada por el I/O a disco (DataStore), no por la resolucion DI
 
 Un frame de Android a 60 FPS son 16.6 milisegundos. Ninguna de estas diferencias
 es perceptible por el usuario ni afecta al rendimiento de la aplicacion.

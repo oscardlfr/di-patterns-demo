@@ -1,5 +1,9 @@
 # Reporte de Benchmarks: Pattern H (Auto-Discovery + ServiceLoader)
 
+> **Números:** las cifras headline (sección 1 "Resumen de Resultados" y tablas comparativas) provienen del run coherente **2026-06-03** (S22 Ultra, mediana de `timeNs`). Fuente canónica: [`benchmark-summary-s22-ultra.txt`](benchmark-summary-s22-ultra.txt).
+>
+> **Sibling lazy-factory:** H ahora tiene un hermano de fábrica-lazy **H2** (ver [`pattern-h2-benchmark-report.md`](pattern-h2-benchmark-report.md)).
+
 **Patron:** H -- Auto-Discovery con FeatureProviders + DFS Resolver  
 **Modulo:** `sdk/wiring-h` (51 lineas de wiring)  
 **Framework interno:** Dagger 2 (dentro de cada feature-impl)  
@@ -12,7 +16,7 @@
 **Metrica reportada:** mediana de `timeNs` (no media -- ignora outliers por GC o throttle)  
 **Build type:** release (`isMinifyEnabled = false` -- sin R8, mide codigo real)  
 **Errores suprimidos:** EMULATOR, LOW-BATTERY, ACTIVITY-MISSING  
-**Fecha:** 2026-04-19 (post-refactor: logger singleton via `buildLogger()`, Big-O O(1) dedup en `Resolver.persistentByClass`, `AtomicInteger` para `builtFeatureCount`)  
+**Fecha:** 2026-06-03 (run coherente, mismo dispositivo y sesion termica; post-refactor: logger singleton via `buildLogger()`, Big-O O(1) dedup en `Resolver.persistentByClass`, `AtomicInteger` para `builtFeatureCount`)  
 **Run dedicado:** `patterns=H` filtro aplicado para aislar del efecto cold-startup inter-pattern
 
 ---
@@ -24,18 +28,18 @@ Total: 35 tests (12 benchmarks + 9 memoria + 14 stress y concurrencia). Todos pa
 
 | Categoria | Test | Resultado | Criterio |
 |-----------|------|-----------|----------|
-| **Benchmark** | initCold | 104,591 ns | Init + ServiceLoader scan + register |
-| | resolveFirst | 41 ns | Singleton cached lookup (post-jerarquia tipada: +10 ns vs pre por el try/catch del cast) |
-| | lazyInit noDeps | 1,745 ns | Build Analytics (0 cross-deps) |
-| | lazyInit cascade | 6,829 ns | Build Sync (4-level DFS cascade) |
-| | crossFeatureOp | 4,146,741 ns | Real operation across Auth+Stor+Enc (DataStore I/O) |
-| | e2eStartup | 954,851 ns | Init + resolve all + first ops (DataStore I/O) |
-| | stress_initShutdown | 136,410 ns | One init/get/shutdown cycle |
-| | stress_concurrent | 476,323 ns | 4 threads simultaneous get<T>() |
-| | stress_resolveAll | 183 ns | 6 services from cache sequential |
-| | stress_selective | 135,400 ns | Init + 1 feature + shutdown |
-| | stress_reInit | 291,735 ns | Two full cycles |
-| | stress_incremental | 124,513 ns | 6 features one by one |
+| **Benchmark** | initCold | 133,282 ns | Init + ServiceLoader scan + register |
+| | resolveFirst | 43.2 ns | Singleton cached lookup (post-jerarquia tipada: +10 ns vs pre por el try/catch del cast) |
+| | lazyInit noDeps | 1,613 ns | Build Analytics (0 cross-deps) |
+| | lazyInit cascade | 7,794 ns | Build Sync (4-level DFS cascade) |
+| | crossFeatureOp | 4,065,096 ns | Real operation across Auth+Stor+Enc (DataStore I/O) |
+| | e2eStartup | 884,830 ns | Init + resolve all + first ops (DataStore I/O) |
+| | stress_initShutdown | 125,813 ns | One init/get/shutdown cycle |
+| | stress_concurrent | 472,975 ns | 4 threads simultaneous get<T>() |
+| | stress_resolveAll | 263 ns | 6 services from cache sequential |
+| | stress_selective | 126,101 ns | Init + 1 feature + shutdown |
+| | stress_reInit | 279,199 ns | Two full cycles |
+| | stress_incremental | 133,919 ns | 6 features one by one |
 | **Memoria** | initOnly | OK | builtProvisionCount == 0 after init |
 | | getEnc | OK | builtProvisionCount == 3 after get(Enc) |
 | | getAna | OK | builtProvisionCount == 3 after get(Ana) |
@@ -973,41 +977,42 @@ Cada feature-impl tiene su propio fichero META-INF con una linea.
 
 ## 6. Comparativa con Otros Patrones
 
-Donde se situa Pattern H en el ranking de los 16 patrones benchmarked (S22 Ultra, 2026-04-12).
+Donde se situa Pattern H en el ranking de los patrones benchmarked (S22 Ultra, run coherente 2026-06-03).
 
 ### Init Cold
 
 | Patron | initCold (ns) | Relacion con H |
 |--------|--------------|----------------|
-| O (Metro eager) | 1,241 | H es 84x mas lento |
-| O2 (Metro Lazy) | 1,354 | H es 77x mas lento |
-| G (Factory Functions) | 1,524 | H es 69x mas lento |
-| D (Component Deps) | 1,456 | H es 72x mas lento |
-| **H (Auto-Discovery)** | **104,591** | **referencia** |
-| L (Koin+ServiceLoader eager) | 158,904 | H es 1.5x mas rapido |
-| M (Koin+ServiceLoader lazy) | 171,523 | H es 1.6x mas rapido |
-| N (sweet-spi+Koin) | 79,059 | H es 1.3x mas lento |
+| O (Metro eager) | 1,216 | H es 110x mas lento |
+| O2 (Metro Lazy) | 1,346 | H es 99x mas lento |
+| D (Component Deps) | 2,288 | H es 58x mas lento |
+| G (Factory Functions) | 2,394 | H es 56x mas lento |
+| **H (Auto-Discovery)** | **133,282** | **referencia** |
+| N (sweet-spi+Koin) | 103,521 | H es 1.3x mas lento |
+| L (Koin+ServiceLoader eager) | 197,385 | H es 1.5x mas rapido |
+| M (Koin+ServiceLoader lazy) | 209,002 | H es 1.6x mas rapido |
 
-**Analisis:** H paga el costo de ServiceLoader scan (~100 us) que los patrones con compile-time
-wiring (O, O2, G, D) evitan. Sin embargo, H supera a todos los patrones basados en Koin (L, M, N)
-en init porque su Resolver es mas ligero que el arranque de Koin.
+**Analisis:** H paga el costo de ServiceLoader scan (~133 us) que los patrones con compile-time
+wiring (O, O2, D, G) evitan. H supera en init a los patrones Koin con `java.util.ServiceLoader`
+eager/lazy (L, M) porque su Resolver es mas ligero que el arranque de Koin. N (sweet-spi+Koin)
+queda ligeramente por debajo de H (1.3x) porque sweet-spi evita el scan reflexivo de ServiceLoader.
 
-### Resolve Cached
+### Resolve First (singleton cached)
 
-| Patron | resolve cached (ns) | Relacion con H |
+| Patron | resolveFirst (ns) | Relacion con H |
 |--------|---------------------|----------------|
-| O2 (Metro Lazy) | 65 | H es 1.6x mas lento |
-| P2 (kotlin-inject-anvil Lazy) | 88 | H es 2.1x mas lento |
-| **H (Auto-Discovery)** | **41** | **referencia** |
-| L (Koin+ServiceLoader eager) | 1,594 | H es 39x mas rapido |
-| M (Koin+ServiceLoader lazy) | 1,619 | H es 39x mas rapido |
-| N (sweet-spi+Koin) | 1,585 | H es 39x mas rapido |
+| **H (Auto-Discovery)** | **43.2** | **referencia** |
+| O2 (Metro Lazy) | 49.9 | H es 1.2x mas rapido |
+| P2 (kotlin-inject-anvil Lazy) | 89.1 | H es 2.1x mas rapido |
+| L (Koin+ServiceLoader eager) | 1,557 | H es 36x mas rapido |
+| N (sweet-spi+Koin) | 1,576 | H es 36x mas rapido |
+| M (Koin+ServiceLoader lazy) | 1,653 | H es 38x mas rapido |
 
-**Analisis:** El resolve cached de H (41 ns post-jerarquia tipada) supera a los patrones
-de compile-time del benchmark — el `services[clazz]?.let { castOrThrow }` del `Resolver` es
-mas barato que el wrapper `Lazy<T>.get()` de Metro/Anvil para este escenario. El overhead
+**Analisis:** El resolve de H (43.2 ns post-jerarquia tipada) supera a los patrones
+lazy de compile-time del benchmark — el `services[clazz]?.let { castOrThrow }` del `Resolver` es
+mas barato que el wrapper `Lazy<T>.get()` de Metro/Anvil (O2, P2) para este escenario. El overhead
 de la jerarquia tipada (~10 ns vs el codigo pre-cambio) sigue siendo competitivo.
-H supera a todos los patrones Koin por ~39x en resolve porque Koin atraviesa su grafo
+H supera a todos los patrones Koin por ~36-38x en resolve porque Koin atraviesa su grafo
 en cada `get()`.
 
 ### Comparacion con Koin (L/M/N)
@@ -1016,11 +1021,11 @@ H bate a los patrones Koin en la mayoria de operaciones:
 
 | Operacion | H<br>*(Resolver+Dagger)* (ns) | Koin promedio (ns) | Ventaja H |
 |-----------|--------|-------------------|-----------|
-| initCold | 104,591 | ~136,500 (L/M/N) | 1.3x |
-| resolve cached | 41 | ~1,599 | 39x |
-| lazyInit cascade | 6,829 | ~26,400 | 3.9x |
-| stress_initShutdown | 136,410 | ~140,000 | ~1.0x |
-| stress_reInit | 291,735 | ~382,000 | 1.3x |
+| initCold | 133,282 | ~169,969 (L/M/N) | 1.3x |
+| resolveFirst | 43.2 | ~1,595 | ~37x |
+| lazyInit cascade | 7,794 | ~36,965 | 4.7x |
+| stress_initShutdown | 125,813 | ~122,247 | ~1.0x |
+| stress_reInit | 279,199 | ~344,989 | 1.2x |
 
 ### Fortalezas Demostradas de H
 
@@ -1034,4 +1039,4 @@ H bate a los patrones Koin en la mayoria de operaciones:
 
 1. **Sin compile-time safety para providers:** Un provider faltante es error runtime, no de compilacion
 2. **ServiceLoader es JVM-only:** No funciona en iOS/macOS/WASM sin sweet-spi
-3. **Init mas lento que compile-time patterns:** 177x vs Metro O por el scan de ServiceLoader
+3. **Init mas lento que compile-time patterns:** ~110x vs Metro O por el scan de ServiceLoader

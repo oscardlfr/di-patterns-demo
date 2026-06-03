@@ -60,6 +60,41 @@ class ResolverTest {
         }
     }
 
+    /**
+     * Multi-service provider that overrides [buildLazy] with **per-service**
+     * factories. Each factory delegates to a SCOPE — modelled here by a
+     * `kotlin.Lazy` that memoizes the single construction, exactly as a Dagger
+     * `@Scope` (DoubleCheck) would in production. `countA`/`countB` count the
+     * real constructions (inside the scope), so they prove both that a sibling
+     * is never built AND that the singleton identity is owned by the scope, not
+     * the Resolver (which never memoizes in lazy mode).
+     */
+    private class TwoSvcLazyProvider(
+        override val persistent: Boolean = false,
+    ) : FeatureProvider() {
+        override val flavor = Flavor.PURE
+        override val services = setOf(ServiceA::class.java, ServiceB::class.java)
+        val countA = AtomicInteger(0)
+        val countB = AtomicInteger(0)
+
+        // Eager path materializes both (mirrors a non-lazy multi-service provider).
+        override fun build(resolver: Resolver): Map<Class<*>, Any> = mapOf(
+            ServiceA::class.java to ImplA().also { countA.incrementAndGet() },
+            ServiceB::class.java to ImplB().also { countB.incrementAndGet() },
+        )
+
+        // Lazy path: each service is built once and memoized by its SCOPE (the
+        // Lazy below). The Resolver only dispatches through { scope.value }.
+        override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> {
+            val a = lazy { countA.incrementAndGet(); ImplA() }
+            val b = lazy { countB.incrementAndGet(); ImplB() }
+            return mapOf(
+                ServiceA::class.java to { a.value },
+                ServiceB::class.java to { b.value },
+            )
+        }
+    }
+
     // ------------------------------------------------------------------ //
     // Happy path
     // ------------------------------------------------------------------ //
@@ -831,5 +866,182 @@ class ResolverTest {
         // And the base type is still a RuntimeException so callers are not
         // forced to declare it.
         assertFalse(DependencyResolutionException::class.java.isAssignableFrom(Exception::class.java))
+    }
+
+    // ------------------------------------------------------------------ //
+    // Lazy mode (pattern H2) — per-service factories
+    // ------------------------------------------------------------------ //
+
+    @Test
+    fun `lazy mode defers sibling services of a multi-service provider`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+
+        resolver.get(ServiceA::class.java)
+
+        assertEquals("A built on demand", 1, provider.countA.get())
+        assertEquals("B must stay deferred — its factory was never dispatched", 0, provider.countB.get())
+
+        resolver.get(ServiceB::class.java)
+
+        assertEquals("B built on its own get()", 1, provider.countB.get())
+    }
+
+    @Test
+    fun `eager mode materializes every service of a multi-service provider`() {
+        // The H baseline the H2 lazy variant improves on: asking for one
+        // service builds its siblings too.
+        val resolver = Resolver(lazyServices = false)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+
+        resolver.get(ServiceA::class.java)
+
+        // The H baseline H2 improves on: asking for A built its sibling B too.
+        assertEquals("eager builds the sibling", 1, provider.countB.get())
+    }
+
+    @Test
+    fun `lazy get returns the scope-memoized singleton (Resolver does not memoize)`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+
+        val first = resolver.get(ServiceA::class.java)
+        val second = resolver.get(ServiceA::class.java)
+
+        // Same instance — but identity comes from the scope (the Lazy), not a
+        // Resolver cache. The construction ran exactly once.
+        assertSame(first, second)
+        assertEquals(1, provider.countA.get())
+    }
+
+    @Test
+    fun `lazy mode delegates identity to the factory - a non-idempotent factory yields fresh instances`() {
+        // Contract: in lazy mode the Resolver is a pure dispatcher. A factory
+        // that calls a raw constructor (no scope) returns a fresh instance per
+        // get(). This is intentional — singleton ownership is delegated.
+        val resolver = Resolver(lazyServices = true)
+        val provider = object : FeatureProvider() {
+            override val flavor = Flavor.PURE
+            override val services = setOf(ServiceA::class.java)
+            override fun build(resolver: Resolver): Map<Class<*>, Any> =
+                mapOf(ServiceA::class.java to ImplA())
+            override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> =
+                mapOf(ServiceA::class.java to { ImplA() }) // raw ctor — not scoped
+        }
+        resolver.register(provider)
+
+        val a1 = resolver.get(ServiceA::class.java)
+        val a2 = resolver.get(ServiceA::class.java)
+
+        assertNotSame("Resolver must NOT impose a singleton in lazy mode", a1, a2)
+    }
+
+    @Test
+    fun `lazy concurrent first-access builds the service exactly once`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+        val barrier = CountDownLatch(1)
+
+        val threads = (1..16).map {
+            Thread {
+                barrier.await()
+                resolver.get(ServiceA::class.java)
+            }
+        }
+        threads.forEach { it.start() }
+        barrier.countDown()
+        threads.forEach { it.join(TimeUnit.SECONDS.toMillis(5)) }
+
+        // Single-flight is owned by the SCOPE (the Lazy's SYNCHRONIZED mode),
+        // not the Resolver — 16 racing gets still build exactly once.
+        assertEquals(1, provider.countA.get())
+    }
+
+    @Test
+    fun `lazy builtFeatureCount counts the provider once regardless of services materialized`() {
+        // builtFeatureCount stays provider-granular (identical to H), so the
+        // 16-pattern symmetric suite keeps the same expectations for H2.
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+
+        resolver.get(ServiceA::class.java)
+        assertEquals(1, resolver.builtFeatureCount)
+        resolver.get(ServiceB::class.java)
+        assertEquals(1, resolver.builtFeatureCount)
+    }
+
+    @Test
+    fun `lazy mode still detects cross-provider cycles`() {
+        // FakeProvider only overrides build(); the default buildLazy delegates
+        // to it, so the cross-get that closes the cycle still happens during
+        // ensureBuilt and is caught.
+        val resolver = Resolver(lazyServices = true)
+        val providerA = FakeProvider(
+            services = setOf(ServiceA::class.java),
+            builder = { r ->
+                r.get(ServiceB::class.java)
+                mapOf(ServiceA::class.java to ImplA())
+            },
+        )
+        val providerB = FakeProvider(
+            services = setOf(ServiceB::class.java),
+            builder = { r ->
+                r.get(ServiceA::class.java)
+                mapOf(ServiceB::class.java to ImplB())
+            },
+        )
+        resolver.register(providerA)
+        resolver.register(providerB)
+
+        assertThrows(CircularDependencyException::class.java) {
+            resolver.get(ServiceA::class.java)
+        }
+    }
+
+    @Test
+    fun `lazy clear drops non-persistent factories`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider()
+        resolver.register(provider)
+        resolver.get(ServiceA::class.java)
+
+        resolver.clear()
+
+        assertEquals(0, resolver.builtFeatureCount)
+        assertThrows(NoProviderFoundException::class.java) {
+            resolver.get(ServiceA::class.java)
+        }
+    }
+
+    @Test
+    fun `lazy persistent provider keeps its materialized service across clear`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = TwoSvcLazyProvider(persistent = true)
+        resolver.register(provider)
+
+        val before = resolver.get(ServiceA::class.java)
+        resolver.clear()
+        val after = resolver.get(ServiceA::class.java)
+
+        assertSame("persistent service survives clear in lazy mode", before, after)
+        assertEquals(1, provider.countA.get())
+    }
+
+    @Test
+    fun `lazy mode falls back to build() for providers that do not override buildLazy`() {
+        val resolver = Resolver(lazyServices = true)
+        val provider = FakeProvider(
+            services = setOf(ServiceA::class.java),
+            builder = { mapOf(ServiceA::class.java to ImplA()) },
+        )
+        resolver.register(provider)
+
+        assertTrue(resolver.get(ServiceA::class.java) is ImplA)
+        assertEquals("default buildLazy delegates to build() once", 1, provider.buildCount)
     }
 }

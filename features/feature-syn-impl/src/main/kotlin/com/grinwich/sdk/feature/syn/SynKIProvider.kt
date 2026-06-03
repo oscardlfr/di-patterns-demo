@@ -10,7 +10,13 @@ import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
+import me.tatarka.inject.annotations.Scope
 
+/** kotlin-inject scope: makes this component's `@Provides` a scoped singleton. */
+@Scope
+annotation class SynKIScope
+
+@SynKIScope
 @Component
 internal abstract class KISynComponent(
     @get:Provides val auth: AuthApi,
@@ -20,7 +26,7 @@ internal abstract class KISynComponent(
 ) {
     abstract val sync: SyncApi
 
-    @Provides fun syncApi(): SyncApi = DefaultSyncService(auth, storage, encryption, logger)
+    @SynKIScope @Provides fun syncApi(): SyncApi = DefaultSyncService(auth, storage, encryption, logger)
 }
 
 /** Sync provider with flavor [Flavor.KI]. Consumed by pattern J. */

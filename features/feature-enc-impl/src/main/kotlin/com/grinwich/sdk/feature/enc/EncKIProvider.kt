@@ -8,10 +8,23 @@ import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
+import me.tatarka.inject.annotations.Scope
+
+/**
+ * kotlin-inject scope: marks this component's `@Provides` as scoped singletons
+ * (memoized via DoubleCheck inside the component), aligning the KI flavor with
+ * every other framework in the catalog (Dagger `@EncScope`, Metro/Anvil
+ * `@SingleIn`, Hilt `@Singleton`). Without it, repeated access to
+ * `component.encryption` would recompute a fresh instance — harmless for the
+ * eager J path (reads once) but unsafe for any future lazy-dispatch variant.
+ */
+@Scope
+annotation class EncKIScope
 
 /**
  * kotlin-inject Component for Enc. Internal — only [EncKIProvider] instantiates it.
  */
+@EncKIScope
 @Component
 internal abstract class KIEncComponent(
     @get:Provides val logger: SdkLogger,
@@ -19,8 +32,8 @@ internal abstract class KIEncComponent(
     abstract val encryption: EncryptionApi
     abstract val hash: HashApi
 
-    @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
-    @Provides fun hashApi(): HashApi = DefaultHashService()
+    @EncKIScope @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
+    @EncKIScope @Provides fun hashApi(): HashApi = DefaultHashService()
 }
 
 /**

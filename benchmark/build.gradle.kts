@@ -85,6 +85,7 @@ dependencies {
     implementation(project(":sdk:wiring-e2"))
     implementation(project(":sdk:wiring-g"))
     implementation(project(":sdk:wiring-h"))
+    implementation(project(":sdk:wiring-h2"))
     implementation(project(":sdk:wiring-i"))
     implementation(project(":sdk:wiring-j"))
     implementation(project(":sdk:wiring-k"))

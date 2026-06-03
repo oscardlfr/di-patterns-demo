@@ -1,6 +1,6 @@
 # Patrones Multi-Modulo -- Taxonomia y Comparativa
 
-Guia de los 16 patrones multi-modulo implementados en este proyecto, organizados
+Guia de los 17 patrones multi-modulo implementados en este proyecto, organizados
 en 3 categorias segun su compatibilidad con Kotlin Multiplatform. Todos comparten
 la misma API consumer (`MultiModuleSdkApi`: `init(ctx, cfg)` + `get<T>()` + `shutdown()`),
 pero difieren en el framework DI, mecanismo de discovery y estrategia de lazy init.
@@ -19,26 +19,27 @@ Para patrones monoliticos (A, B, C, Koin, Hybrid), ver `docs/monolithic/`.
 ## 1. Taxonomia
 
 ```
-                        Patrones Multi-Modulo (16)
+                        Patrones Multi-Modulo (17)
                                   |
           +-----------------------+-----------------------+
           |                       |                       |
-   Android-Only (8)         Partial KMP (3)         Full KMP (5)
+   Android-Only (9)         Partial KMP (3)         Full KMP (5)
           |                       |                       |
     D  - Component Deps     J  - kotlin-inject +    N  - sweet-spi + Koin
     E2 - Auto-Init Registry      ServiceLoader     O  - Metro (eager)
     G  - Factory Functions  L  - Koin +             O2 - Metro Lazy
     H  - ServiceLoader +         ServiceLoader     P  - kotlin-inject-anvil
          FeatureProvider    M  - Koin +             P2 - kotlin-inject-anvil Lazy
-    I  - Pure (zero DI)          ServiceLoader
-    K  - AndroidManifest         (lazy loadModules)
+    H2 - H Lazy-Factory          ServiceLoader
+    I  - Pure (zero DI)          (lazy loadModules)
+    K  - AndroidManifest
     Q  - Hilt-style Dagger
     Q2 - Hilt-style Dagger Lazy
 ```
 
 **Android-Only:** Usan Dagger (KSP genera Java) o pure constructors. No compilan
-para iOS/macOS/WASM. Incluyen los 3 patrones de wiring manual (D, E2, G), los 3
-de discovery via ServiceLoader/Manifest (H, I, K) y los 2 de Dagger Hilt-style (Q, Q2).
+para iOS/macOS/WASM. Incluyen los 3 patrones de wiring manual (D, E2, G), los 4
+de discovery via ServiceLoader/Manifest (H, H2, I, K) y los 2 de Dagger Hilt-style (Q, Q2).
 
 **Partial KMP:** El framework DI es KMP-compatible (kotlin-inject o Koin), pero
 el mecanismo de discovery depende de `java.util.ServiceLoader` (JVM-only). Pueden
@@ -60,6 +61,7 @@ agregacion en compilacion (Metro, kotlin-inject-anvil) o discovery multiplatafor
 | **E2** | Dagger | Auto (Registry DFS) | Si (DFS) | No | Si (CHM + lock) | 8,024 | 9 |
 | **G** | Dagger | Manual (factory fn) | Si (ensure) | No | Si (synchronized) | 1,379 | 9 |
 | **H** | Dagger + ServiceLoader | ServiceLoader | Si (Resolver DFS) | No | Si (CHM + lock) | 86,254 | 1 |
+| **H2** | Dagger + ServiceLoader | ServiceLoader | Si (lazy por-servicio) | No | Si (CHM + lock) | ≈ H (mismo discovery) | ≈ H (+5% en grafo real) [^h2] |
 | **I** | Ninguno | ServiceLoader | Si (Resolver DFS) | No | Si (CHM + lock) | 116,413 | 9 |
 | **J** | kotlin-inject + SL | ServiceLoader | Si (Resolver DFS) | Parcial | Si (CHM + lock) | 122,124 | 1 |
 | **K** | Dagger + Manifest | AndroidManifest | Si (Resolver DFS) | No | Si (CHM + lock) | 205,544 | 0 |
@@ -72,6 +74,13 @@ agregacion en compilacion (Metro, kotlin-inject-anvil) o discovery multiplatafor
 | **P2** | kotlin-inject-anvil Lazy | Compile-time | Si (LazyCreationTracker+withActive) | **Si** | Si (nullify) | 1,722 | 5 |
 | **Q** | Dagger (Hilt-style) | Compile-time | No (eager) | No | Si (nullify) | 647 | 5 |
 | **Q2** | Dagger Lazy (Hilt-style) | Compile-time | Si (dagger.Lazy+withActive) | No | Si (nullify) | 1,502 | 7 |
+
+[^h2]: H2 es el hermano lazy-factory de H: mismo discovery (ServiceLoader + Dagger) y
+mismos providers, pero el `Resolver` corre en modo `lazyServices` despachando una factory
+por servicio sin memoizar (la identidad del singleton la posee el scope de Dagger). La ventaja
+es **condicional**: ~4,2x mas rapido solo cuando un provider multi-servicio con servicios caros
+se consume parcialmente; en el grafo real del demo (`Hash` trivial) es ~+5% mas lento y H es
+mas simple. Detalle en [pattern-h2-benchmark-report.md](../pattern-h2-benchmark-report.md).
 
 ### Ranking por Init Cold
 
@@ -141,10 +150,10 @@ Necesitas KMP (iOS, macOS, WASM)?
 | Migracion gradual a KMP | **P** (kotlin-inject-anvil) | KSP genera Kotlin, same aggregation pattern | Mismo caveat de facade que O/P2 |
 
 **Trade-off resumen** (ver `docs/shared/requirements.md` para criterios completos):
-- Patrones con **facade inmutable nativo** (HashMap/runtime lookup): H, I, J, K, L, M, N, E2
+- Patrones con **facade inmutable nativo** (HashMap/runtime lookup): H, H2, I, J, K, L, M, N, E2
 - Patrones con **`when` manual en facade** (compile-time DI): O, O2, P, P2, Q, Q2
   - Mitigacion: KSP propio (~200 LOC) que genere el `when` desde el componente
-- Patrones con **abstraccion runtime-flexible** (sdk-integration publicable con `runtimeOnly(features)`, permitiendo BYOF): **H, I, J, K, L, M, N** (7 de 16)
+- Patrones con **abstraccion runtime-flexible** (sdk-integration publicable con `runtimeOnly(features)`, permitiendo BYOF): **H, H2, I, J, K, L, M, N** (8 de 17)
   - Los otros 9 acoplan el sdk-integration a feature-impls en compile-time (por merge de `@ContributesTo`/`@InstallIn` o por imports directos de factories)
 
 ---
@@ -153,7 +162,7 @@ Necesitas KMP (iOS, macOS, WASM)?
 
 ### Android-Only
 
-- **[Patrones Android-Only](android/patterns-overview.md):** D, E2, G, H, I, K, Q, Q2
+- **[Patrones Android-Only](android/patterns-overview.md):** D, E2, G, H, H2, I, K, Q, Q2
 - **[Benchmarks Android-Only](android/benchmark-results.md):** Resultados detallados
 
 ### KMP-Compatible
@@ -170,7 +179,7 @@ Necesitas KMP (iOS, macOS, WASM)?
 
 - **[Lazy vs Eager en Compile-Time DI](lazy-vs-eager.md):** Comparativa O/O2, P/P2, Q/Q2
 - **[Arquitectura API/Impl](api-impl-architecture.md):** Estructura Gradle compartida
-- **[Benchmark completo (legacy)](benchmark-results.md):** Todos los 16 patrones en tabla unica
+- **[Benchmark completo (legacy)](benchmark-results.md):** Todos los 17 patrones en tabla unica
 
 ---
 
