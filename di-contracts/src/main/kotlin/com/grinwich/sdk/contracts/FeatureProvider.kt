@@ -166,11 +166,12 @@ class Resolver(
 
     /**
      * Per-service factories registered in lazy mode ([lazyServices] = true).
-     * Populated by [ensureBuilt] from [FeatureProvider.services]; dispatched
-     * (not memoized) by [get] on every access — singleton identity is owned by
-     * the factory's scope. Empty and untouched on the eager path.
+     * Populated by [ensureBuilt] directly from [FeatureProvider.services] — the
+     * provider's `(Resolver) -> Any` constructors stored as-is (no per-service
+     * wrapper closure); dispatched by [get] as `factory(this)`, never memoized.
+     * Singleton identity is owned by the factory's scope. Empty on the eager path.
      */
-    private val serviceFactories = ConcurrentHashMap<Class<*>, () -> Any>()
+    private val serviceFactories = ConcurrentHashMap<Class<*>, (Resolver) -> Any>()
 
     /**
      * Providers whose construction is in progress on some thread. Populated when
@@ -258,7 +259,7 @@ class Resolver(
                     providerName = provider::class.java.simpleName,
                 )
             return try {
-                castOrThrow(clazz, factory())
+                castOrThrow(clazz, factory(this))
             } catch (e: StackOverflowError) {
                 // Lock-free dispatch resolves cross-dependencies at first access,
                 // not under the build lock, so a pathological cross-provider cycle
@@ -311,13 +312,14 @@ class Resolver(
             buildingProviders.add(provider)
             try {
                 if (lazyServices) {
-                    // Lazy (H2): register each per-service factory WITHOUT
-                    // invoking it. Nothing is built here — siblings stay deferred
-                    // until their own get(), and a factory's cross-deps resolve at
-                    // first dispatch. Identity is owned by the factory's scope; the
+                    // Lazy (H2): register each per-service constructor as-is WITHOUT
+                    // invoking it (stored directly — get() calls factory(this), no
+                    // wrapper closure). Nothing is built here: siblings stay deferred
+                    // until their own get(), a factory's cross-deps resolve at first
+                    // dispatch, identity is owned by the factory's scope, the
                     // Resolver never memoizes.
                     for ((key, factory) in provider.services) {
-                        serviceFactories[key] = { factory(this) }
+                        serviceFactories[key] = factory
                     }
                 } else {
                     // Eager (H/I/J/K): invoke every factory ONCE and cache. Every
