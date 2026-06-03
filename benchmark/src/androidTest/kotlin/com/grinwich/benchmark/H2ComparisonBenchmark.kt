@@ -8,7 +8,6 @@ import com.grinwich.sdk.api.SdkConfig
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
-import com.grinwich.sdk.contracts.ServiceKey
 import com.grinwich.sdk.wiring.h.MultiModuleSdkH
 import com.grinwich.sdk.wiring.h2.MultiModuleSdkH2
 import org.junit.After
@@ -126,13 +125,13 @@ class H2ComparisonBenchmark {
         override val flavor = Flavor.PURE // registered directly; flavor unused
         // 6 independent services (no shared component). Eager invokes all 6 (the
         // H baseline); lazy dispatches one per get() — heavyPartial builds only 1.
-        override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-            ServiceKey(HeavySvc0::class.java) to { HeavyImpl0() },
-            ServiceKey(HeavySvc1::class.java) to { HeavyImpl1() },
-            ServiceKey(HeavySvc2::class.java) to { HeavyImpl2() },
-            ServiceKey(HeavySvc3::class.java) to { HeavyImpl3() },
-            ServiceKey(HeavySvc4::class.java) to { HeavyImpl4() },
-            ServiceKey(HeavySvc5::class.java) to { HeavyImpl5() },
+        override val services = mapOf<Class<*>, (Resolver) -> Any>(
+            HeavySvc0::class.java to { HeavyImpl0() },
+            HeavySvc1::class.java to { HeavyImpl1() },
+            HeavySvc2::class.java to { HeavyImpl2() },
+            HeavySvc3::class.java to { HeavyImpl3() },
+            HeavySvc4::class.java to { HeavyImpl4() },
+            HeavySvc5::class.java to { HeavyImpl5() },
         )
     }
 

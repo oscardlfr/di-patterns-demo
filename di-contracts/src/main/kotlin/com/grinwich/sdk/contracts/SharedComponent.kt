@@ -27,14 +27,24 @@ package com.grinwich.sdk.contracts
  * provider per `init()`, so each SDK lifecycle gets a fresh component
  * (instance-freshness) while every `get()` within one lifecycle returns the same
  * singleton (scope-identity). This is provider-level memoization, **not** a
- * Resolver cache — invariant the H2 design depends on.
+ * Resolver cache — the invariant the H2 design depends on.
+ *
+ * [invoke] is `inline` on purpose: the H2 dispatch path calls it on every `get()`
+ * (e.g. `bundle { buildEncBundle(...) }.encryption()`). Without `inline`, the
+ * `build` lambda — which captures the `Resolver` — would be allocated as a fresh
+ * closure on every dispatch, even on a memo hit, inflating H2's warm resolve.
+ * Inlining drops the body into the call site, so a hit is just a volatile read
+ * before the framework `@Scope` accessor — keeping H2 at its documented cost.
  */
 class SharedComponent<T : Any> {
     @Volatile
-    private var value: T? = null
-    private val lock = Any()
+    @PublishedApi
+    internal var value: T? = null
+
+    @PublishedApi
+    internal val lock = Any()
 
     /** Returns the memoized value, building it via [build] on the first call only. */
-    operator fun invoke(build: () -> T): T =
+    inline operator fun invoke(build: () -> T): T =
         value ?: synchronized(lock) { value ?: build().also { value = it } }
 }

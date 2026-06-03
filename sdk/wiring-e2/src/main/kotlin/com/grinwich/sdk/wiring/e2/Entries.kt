@@ -2,7 +2,6 @@ package com.grinwich.sdk.wiring.e2
 
 import com.grinwich.sdk.api.*
 import com.grinwich.sdk.contracts.AutoServiceEntry
-import com.grinwich.sdk.contracts.ServiceKey
 import com.grinwich.sdk.contracts.SharedComponent
 import com.grinwich.sdk.feature.ana.AnaFeatureId
 import com.grinwich.sdk.feature.ana.buildAnalyticsService
@@ -32,14 +31,14 @@ import com.grinwich.sdk.feature.syn.buildSyncService
 internal fun observabilityAutoEntry() = AutoServiceEntry(
     featureId = ObservabilityFeatureId::class.java,
     persistent = true,
-    services = mapOf(ServiceKey(SdkLogger::class.java) to { buildLogger() }),
+    services = mapOf(SdkLogger::class.java to { buildLogger() }),
 )
 
 internal fun coreAutoEntry(config: SdkConfig, context: android.content.Context) = AutoServiceEntry(
     featureId = CoreFeatureId::class.java,
     services = mapOf(
-        ServiceKey(SdkConfig::class.java) to { config },
-        ServiceKey(android.content.Context::class.java) to { context.applicationContext },
+        SdkConfig::class.java to { config },
+        android.content.Context::class.java to { context.applicationContext },
     ),
 )
 
@@ -53,8 +52,8 @@ internal fun encAutoEntry(): AutoServiceEntry {
         featureId = EncFeatureId::class.java,
         dependencies = setOf(ObservabilityFeatureId::class.java),
         services = mapOf(
-            ServiceKey(EncryptionApi::class.java) to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
-            ServiceKey(HashApi::class.java) to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
+            EncryptionApi::class.java to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+            HashApi::class.java to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
         ),
     )
 }
@@ -63,7 +62,7 @@ internal fun authAutoEntry() = AutoServiceEntry(
     featureId = AuthFeatureId::class.java,
     dependencies = setOf(ObservabilityFeatureId::class.java, EncFeatureId::class.java),
     services = mapOf(
-        ServiceKey(AuthApi::class.java) to { r ->
+        AuthApi::class.java to { r ->
             buildAuthService(
                 encryption = r.get(EncryptionApi::class.java),
                 logger = r.get(SdkLogger::class.java),
@@ -80,7 +79,7 @@ internal fun storAutoEntry() = AutoServiceEntry(
         EncFeatureId::class.java,
     ),
     services = mapOf(
-        ServiceKey(StorageApi::class.java) to { r ->
+        StorageApi::class.java to { r ->
             buildStorageService(
                 context = r.get(android.content.Context::class.java),
                 config = r.get(SdkConfig::class.java),
@@ -96,7 +95,7 @@ internal fun anaAutoEntry() = AutoServiceEntry(
     featureId = AnaFeatureId::class.java,
     dependencies = setOf(ObservabilityFeatureId::class.java),
     services = mapOf(
-        ServiceKey(AnalyticsApi::class.java) to { r -> buildAnalyticsService(r.get(SdkLogger::class.java)) },
+        AnalyticsApi::class.java to { r -> buildAnalyticsService(r.get(SdkLogger::class.java)) },
     ),
 )
 
@@ -109,7 +108,7 @@ internal fun synAutoEntry() = AutoServiceEntry(
         StorFeatureId::class.java,
     ),
     services = mapOf(
-        ServiceKey(SyncApi::class.java) to { r ->
+        SyncApi::class.java to { r ->
             buildSyncService(
                 auth = r.get(AuthApi::class.java),
                 storage = r.get(StorageApi::class.java),

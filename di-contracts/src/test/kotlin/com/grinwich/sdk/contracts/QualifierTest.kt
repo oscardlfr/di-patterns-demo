@@ -10,30 +10,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Qualifier support on the Resolver axis: a [ServiceKey] is (type, qualifier?).
- * A `null` qualifier is the common case (one provider per type); a non-null tag
- * lets several providers publish the SAME type side by side, disambiguated at
- * `get(type, qualifier)`. Proves the capability the unified `services` map
- * enabled almost for free — no production provider needs it yet.
+ * The **qualifier variant** ([QualifierResolver]): several providers publishing
+ * the same type under different tags, resolved by `get(type, qualifier)`. Proves
+ * the capability the mainline `Class`-keyed [Resolver] deliberately omits to stay
+ * allocation-free — see `QualifierBenchmark` for the cost it trades for it.
  */
 class QualifierTest {
 
     private interface Storage
     private class FakeStorage(val label: String) : Storage
 
-    /** Publishes one [Storage] under [qualifier] (null = unqualified). */
+    /** Publishes one [Storage] under [qualifier] (null = the unqualified tag). */
     private class StorageProvider(
         qualifier: Any?,
         label: String,
-    ) : FeatureProvider() {
-        override val flavor = Flavor.PURE
-        override val services: Map<ServiceKey, (Resolver) -> Any> =
+    ) : QualifiedFeatureProvider() {
+        override val services: Map<ServiceKey, (QualifierResolver) -> Any> =
             mapOf(ServiceKey(Storage::class.java, qualifier) to { FakeStorage(label) })
     }
 
     @Test
     fun `two providers publish the same type under different qualifiers`() {
-        val resolver = Resolver()
+        val resolver = QualifierResolver()
         resolver.register(StorageProvider(qualifier = "fake", label = "F"))
         resolver.register(StorageProvider(qualifier = "real", label = "R"))
 
@@ -47,7 +45,7 @@ class QualifierTest {
 
     @Test
     fun `qualified resolution caches per key`() {
-        val resolver = Resolver()
+        val resolver = QualifierResolver()
         resolver.register(StorageProvider(qualifier = "fake", label = "F"))
 
         val a = resolver.get(Storage::class.java, "fake")
@@ -57,7 +55,7 @@ class QualifierTest {
 
     @Test
     fun `get without qualifier does not resolve a qualified-only service`() {
-        val resolver = Resolver()
+        val resolver = QualifierResolver()
         resolver.register(StorageProvider(qualifier = "fake", label = "F"))
 
         // (Storage, null) was never published — only (Storage, "fake").
@@ -67,19 +65,17 @@ class QualifierTest {
     }
 
     @Test
-    fun `unqualified get(clazz) equals get(clazz, null)`() {
-        val resolver = Resolver()
+    fun `unqualified provider resolves at the null tag`() {
+        val resolver = QualifierResolver()
         resolver.register(StorageProvider(qualifier = null, label = "U"))
 
-        val viaShort = resolver.get(Storage::class.java)
-        val viaNull = resolver.get(Storage::class.java, null)
-        assertSame(viaShort, viaNull)
-        assertEquals("U", (viaShort as FakeStorage).label)
+        assertEquals("U", (resolver.get(Storage::class.java) as FakeStorage).label)
+        assertSame(resolver.get(Storage::class.java), resolver.get(Storage::class.java, null))
     }
 
     @Test
     fun `override guard is per (type, qualifier)`() {
-        val resolver = Resolver()
+        val resolver = QualifierResolver()
         resolver.register(StorageProvider(qualifier = "fake", label = "F1"))
 
         // Same (Storage, "fake") from a DIFFERENT provider → override rejected.
@@ -91,16 +87,6 @@ class QualifierTest {
         // But a different qualifier on the same type coexists.
         resolver.register(StorageProvider(qualifier = "real", label = "R"))
         assertEquals("F1", (resolver.get(Storage::class.java, "fake") as FakeStorage).label)
-        assertEquals("R", (resolver.get(Storage::class.java, "real") as FakeStorage).label)
-    }
-
-    @Test
-    fun `qualifiers work in lazy mode too`() {
-        val resolver = Resolver(lazyServices = true)
-        resolver.register(StorageProvider(qualifier = "fake", label = "F"))
-        resolver.register(StorageProvider(qualifier = "real", label = "R"))
-
-        assertEquals("F", (resolver.get(Storage::class.java, "fake") as FakeStorage).label)
         assertEquals("R", (resolver.get(Storage::class.java, "real") as FakeStorage).label)
     }
 }

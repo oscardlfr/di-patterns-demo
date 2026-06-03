@@ -50,9 +50,9 @@ abstract class FeatureProvider : FeatureContribution {
 
     /**
      * The single source of truth for what this feature contributes: a map from
-     * [ServiceKey] (service type + optional qualifier — known at registration
-     * WITHOUT building anything) to a **per-service constructor** invoked on
-     * demand with the [Resolver].
+     * service type (a `Class<*>` key, known at registration WITHOUT building
+     * anything) to a **per-service constructor** invoked on demand with the
+     * [Resolver].
      *
      * One declaration replaces the former `services: Set` (keys) +
      * `build(resolver)` (eager) + `buildLazy(resolver)` (lazy) triplet:
@@ -70,11 +70,28 @@ abstract class FeatureProvider : FeatureContribution {
      * services come from one `@Scope` component memoizes that component with a
      * [SharedComponent] so it is built once and shared by the siblings.
      *
-     * Use the [provides] helper for the common (unqualified) case:
+     * Keys are plain `Class<*>` — one provider per type, identity-hash lookup,
+     * zero per-resolve allocation. Publishing the SAME type under several tags
+     * (qualifiers) is the qualifier variant's job, not this mainline contract —
+     * see `QualifierResolver` / [ServiceKey]. Use the [provides] helper:
      * `mapOf(AuthApi::class.java provides { r -> ... })`.
      */
-    abstract val services: Map<ServiceKey, (Resolver) -> Any>
+    abstract val services: Map<Class<*>, (Resolver) -> Any>
 }
+
+/**
+ * Terse authoring helper for [FeatureProvider.services]: pairs a service type
+ * with its constructor, widening `Class<T>` to the contract's `Class<*>` key so
+ * `mapOf(...)` infers `Map<Class<*>, (Resolver) -> Any>`:
+ *
+ * ```kotlin
+ * override val services = mapOf(
+ *     AuthApi::class.java provides { r -> DefaultAuthService(r.get(SdkLogger::class.java)) },
+ * )
+ * ```
+ */
+infix fun Class<*>.provides(factory: (Resolver) -> Any): Pair<Class<*>, (Resolver) -> Any> =
+    this to factory
 
 /**
  * "Synthetic" provider injected by the wiring during init() — wraps
@@ -103,8 +120,8 @@ class SyntheticFeatureProvider(
     // Each pre-built value becomes a constant factory: eager caches it once;
     // lazy dispatch returns the same captured instance every time (identity is
     // the captured value — the old default-buildLazy semantics for synthetics).
-    override val services: Map<ServiceKey, (Resolver) -> Any> =
-        provided.entries.associate { (cls, instance) -> ServiceKey(cls) to { _: Resolver -> instance } }
+    override val services: Map<Class<*>, (Resolver) -> Any> =
+        provided.mapValues { (_, instance) -> { _: Resolver -> instance } }
 }
 
 /**
@@ -143,9 +160,9 @@ class Resolver(
 ) {
 
     private val lock = Any()
-    private val serviceIndex = HashMap<ServiceKey, FeatureProvider>()
+    private val serviceIndex = HashMap<Class<*>, FeatureProvider>()
     private val built = java.util.Collections.newSetFromMap(ConcurrentHashMap<FeatureProvider, Boolean>())
-    private val resolvedServices = ConcurrentHashMap<ServiceKey, Any>()
+    private val resolvedServices = ConcurrentHashMap<Class<*>, Any>()
 
     /**
      * Per-service factories registered in lazy mode ([lazyServices] = true).
@@ -153,7 +170,7 @@ class Resolver(
      * (not memoized) by [get] on every access — singleton identity is owned by
      * the factory's scope. Empty and untouched on the eager path.
      */
-    private val serviceFactories = ConcurrentHashMap<ServiceKey, () -> Any>()
+    private val serviceFactories = ConcurrentHashMap<Class<*>, () -> Any>()
 
     /**
      * Providers whose construction is in progress on some thread. Populated when
@@ -216,7 +233,7 @@ class Resolver(
             val existing = serviceIndex[svc]
             if (existing != null && existing != provider) {
                 throw ServiceOverrideException(
-                    serviceName = svc.describe(),
+                    serviceName = svc.simpleName,
                     existingProviderName = existing::class.java.simpleName,
                     attemptedProviderName = provider::class.java.simpleName,
                 )
@@ -225,17 +242,9 @@ class Resolver(
         }
     }
 
-    fun <T : Any> get(clazz: Class<T>): T = get(clazz, null)
-
-    /**
-     * Resolves [clazz] published under [qualifier] (`null` = the unqualified
-     * service — the common case). Several providers may publish the same type
-     * under different qualifiers; the tag selects which one.
-     */
-    fun <T : Any> get(clazz: Class<T>, qualifier: Any?): T {
-        val key = ServiceKey(clazz, qualifier)
-        resolvedServices[key]?.let { return castOrThrow(clazz, it) }
-        val provider = serviceIndex[key] ?: throw NoProviderFoundException(clazz.simpleName)
+    fun <T : Any> get(clazz: Class<T>): T {
+        resolvedServices[clazz]?.let { return castOrThrow(clazz, it) }
+        val provider = serviceIndex[clazz] ?: throw NoProviderFoundException(clazz.simpleName)
         ensureBuilt(provider)
         if (lazyServices) {
             // Pure dispatch: ensureBuilt registered the provider's factories.
@@ -243,7 +252,7 @@ class Resolver(
             // the factory's scope (a framework @Scope or a provider-level
             // SharedComponent). Siblings of a multi-service provider stay deferred
             // because their factory is simply never invoked.
-            val factory = serviceFactories[key]
+            val factory = serviceFactories[clazz]
                 ?: throw ServiceNotAvailableException(
                     serviceName = clazz.simpleName,
                     providerName = provider::class.java.simpleName,
@@ -261,7 +270,7 @@ class Resolver(
                 throw CircularDependencyException(clazz.simpleName)
             }
         }
-        val resolved = resolvedServices[key]
+        val resolved = resolvedServices[clazz]
             ?: throw ServiceNotAvailableException(
                 serviceName = clazz.simpleName,
                 providerName = provider::class.java.simpleName,

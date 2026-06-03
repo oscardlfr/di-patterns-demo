@@ -8,7 +8,7 @@ package com.grinwich.sdk.contracts
  * - [com.grinwich.sdk.contracts.koin.KoinFeatureProvider] (Koin axis: patterns L, M, N, O, P, Q)
  *
  * The two axes diverge in BOTH what they publish and how they build it: the
- * Resolver axis exposes a `Map<ServiceKey, (Resolver) -> Any>` of imperative
+ * Resolver axis exposes a `Map<Class<*>, (Resolver) -> Any>` of imperative
  * per-service constructors, the Koin axis a declarative `Module` plus its own
  * `Set<Class<*>>` of keys. Forcing a shared `services` shape would either couple
  * this neutral header to the Resolver type or yield an ugly `error("unsupported")`

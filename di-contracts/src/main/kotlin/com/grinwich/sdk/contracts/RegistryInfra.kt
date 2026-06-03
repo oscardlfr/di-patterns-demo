@@ -156,12 +156,12 @@ class AutoServiceEntry(
     val dependencies: Set<Class<*>> = emptySet(),
     val persistent: Boolean = false,
     /**
-     * Single source of truth for what this feature contributes: [ServiceKey] →
+     * Single source of truth for what this feature contributes: service type →
      * per-service constructor. Replaces the former `serviceClasses` (keys) +
      * `build` (eager map) pair. Built eagerly per feature: when the feature is
      * first required, every constructor runs once and the results are cached.
      */
-    val services: Map<ServiceKey, (AutoServiceRegistry) -> Any>,
+    val services: Map<Class<*>, (AutoServiceRegistry) -> Any>,
 ) {
     internal fun buildAndRegister(registry: AutoServiceRegistry) {
         registry.putServices(services.mapValues { (_, factory) -> factory(registry) })
@@ -177,11 +177,11 @@ class AutoServiceEntry(
 class AutoServiceRegistry {
 
     private val catalog = HashMap<Class<*>, AutoServiceEntry>()
-    private val serviceIndex = HashMap<ServiceKey, Class<*>>()
+    private val serviceIndex = HashMap<Class<*>, Class<*>>()
 
     private val lock = Any()
     internal val featuresBuilt = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
-    internal val services = java.util.concurrent.ConcurrentHashMap<ServiceKey, Any>()
+    internal val services = java.util.concurrent.ConcurrentHashMap<Class<*>, Any>()
     private val persistentFeatures = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
     private val failedFeatures = java.util.concurrent.ConcurrentHashMap<Class<*>, Boolean>()
 
@@ -208,22 +208,14 @@ class AutoServiceRegistry {
         for (entry in entries) install(entry)
     }
 
-    fun <T : Any> get(clazz: Class<T>): T = get(clazz, null)
+    fun <T : Any> get(clazz: Class<T>): T {
+        services[clazz]?.let { return castOrThrow(clazz, it) }
 
-    /**
-     * Resolves [clazz] published under [qualifier] (`null` = the unqualified
-     * service — the common case). Several entries may publish the same type
-     * under different qualifiers; the tag selects which one.
-     */
-    fun <T : Any> get(clazz: Class<T>, qualifier: Any?): T {
-        val key = ServiceKey(clazz, qualifier)
-        services[key]?.let { return castOrThrow(clazz, it) }
-
-        val featureId = serviceIndex[key] ?: throw NoProviderFoundException(clazz.simpleName)
+        val featureId = serviceIndex[clazz] ?: throw NoProviderFoundException(clazz.simpleName)
 
         ensureBuilt(featureId)
 
-        val resolved = services[key]
+        val resolved = services[clazz]
             ?: throw ServiceNotAvailableException(
                 serviceName = clazz.simpleName,
                 providerName = featureId.simpleName,
@@ -287,7 +279,7 @@ class AutoServiceRegistry {
         }
     }
 
-    internal fun putServices(map: Map<ServiceKey, Any>) {
+    internal fun putServices(map: Map<Class<*>, Any>) {
         services.putAll(map)
     }
 

@@ -59,8 +59,8 @@ class ResolverTest {
         // exactly once (buildCount), can be multi-service, can cross-get, and can
         // throw (the throw propagates out of the eager factory loop in ensureBuilt).
         private val pass = SharedComponent<Map<Class<*>, Any>>()
-        override val services: Map<ServiceKey, (Resolver) -> Any> =
-            keys.associate { k -> ServiceKey(k) to { r: Resolver -> pass { buildCount++; builder(r) }.getValue(k) } }
+        override val services: Map<Class<*>, (Resolver) -> Any> =
+            keys.associate { k -> k to { r: Resolver -> pass { buildCount++; builder(r) }.getValue(k) } }
     }
 
     /**
@@ -86,9 +86,9 @@ class ResolverTest {
         // get(B)). countA/countB count real constructions inside the scope.
         private val a = lazy { countA.incrementAndGet(); ImplA() }
         private val b = lazy { countB.incrementAndGet(); ImplB() }
-        override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-            ServiceKey(ServiceA::class.java) to { a.value },
-            ServiceKey(ServiceB::class.java) to { b.value },
+        override val services = mapOf<Class<*>, (Resolver) -> Any>(
+            ServiceA::class.java to { a.value },
+            ServiceB::class.java to { b.value },
         )
     }
 
@@ -835,8 +835,8 @@ class ResolverTest {
 
         val attacker = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-                ServiceKey(ServiceA::class.java) to { ImplA() },
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { ImplA() },
             )
         }
         assertThrows(
@@ -928,8 +928,8 @@ class ResolverTest {
             override val flavor = Flavor.PURE
             // Raw ctor per dispatch — NOT scoped. In lazy mode each get() builds a
             // fresh instance, proving the Resolver imposes no singleton.
-            override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-                ServiceKey(ServiceA::class.java) to { ImplA() },
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { ImplA() },
             )
         }
         resolver.register(provider)

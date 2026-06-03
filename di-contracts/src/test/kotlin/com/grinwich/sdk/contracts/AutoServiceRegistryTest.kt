@@ -74,7 +74,7 @@ class AutoServiceRegistryTest {
             dependencies = dependencies,
             persistent = persistent,
             services = services.associate { k ->
-                ServiceKey(k) to { r: AutoServiceRegistry -> pass { build(r) }.getValue(k) }
+                k to { r: AutoServiceRegistry -> pass { build(r) }.getValue(k) }
             },
         )
     }
@@ -424,8 +424,8 @@ class AutoServiceRegistryTest {
                     // Only the root exposes the service the test resolves by; the
                     // rest are pure dependency nodes that must be built first.
                     services = if (isRoot) {
-                        mapOf<ServiceKey, (AutoServiceRegistry) -> Any>(
-                            ServiceKey(ServiceA::class.java) to { ImplA() },
+                        mapOf<Class<*>, (AutoServiceRegistry) -> Any>(
+                            ServiceA::class.java to { ImplA() },
                         )
                     } else {
                         emptyMap()

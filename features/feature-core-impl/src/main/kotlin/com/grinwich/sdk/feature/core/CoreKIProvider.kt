@@ -3,7 +3,6 @@ package com.grinwich.sdk.feature.core
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
 import com.grinwich.sdk.contracts.Resolver
-import com.grinwich.sdk.contracts.ServiceKey
 
 /**
  * Core provider with flavor [Flavor.KI]. Consumed by pattern J.
@@ -14,5 +13,5 @@ import com.grinwich.sdk.contracts.ServiceKey
  */
 class CoreKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = emptyMap<ServiceKey, (Resolver) -> Any>()
+    override val services = emptyMap<Class<*>, (Resolver) -> Any>()
 }

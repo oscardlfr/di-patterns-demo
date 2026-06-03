@@ -14,7 +14,7 @@ class ProviderAllowlistTest {
     private interface ServiceA
     private class FakeProvider(override val flavor: Flavor = Flavor.PURE) : FeatureProvider() {
         // Allowlist tests read only the provider's FQN + keys; never resolved.
-        override val services: Map<ServiceKey, (Resolver) -> Any> =
+        override val services: Map<Class<*>, (Resolver) -> Any> =
             mapOf(ServiceA::class.java provides { error("not built in allowlist tests") })
     }
 
@@ -89,8 +89,8 @@ class ProviderAllowlistTest {
         // Caller cannot enlarge the allowlist after creation.
         val sneaky = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-                ServiceKey(ServiceA::class.java) to { error("not built in allowlist tests") },
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { error("not built in allowlist tests") },
             )
         }
         // sneaky's FQN is not "com.example.AddedAfter" anyway, but the
@@ -126,8 +126,8 @@ class ProviderAllowlistTest {
         val approvedProvider = FakeProvider(Flavor.DAGGER)
         val unlistedProvider = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-                ServiceKey(ServiceA::class.java) to { error("not built in allowlist tests") },
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { error("not built in allowlist tests") },
             )
         }
 
@@ -141,8 +141,8 @@ class ProviderAllowlistTest {
         val p1 = FakeProvider(Flavor.DAGGER)
         val p2 = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = mapOf<ServiceKey, (Resolver) -> Any>(
-                ServiceKey(ServiceA::class.java) to { error("not built in allowlist tests") },
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { error("not built in allowlist tests") },
             )
         }
         val allowlist1 = ProviderAllowlist.strict(setOf(p1::class.java.name))
