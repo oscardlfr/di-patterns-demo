@@ -31,7 +31,7 @@ abstract class KoinFeatureProvider(val featureName: String) : FeatureContributio
     abstract fun module(): Module
 
     /** Service interfaces this provider exposes (e.g. `EncryptionApi::class.java`). */
-    abstract override val services: Set<Class<*>>
+    abstract val services: Set<Class<*>>
 
     /**
      * Service interfaces this feature REQUIRES from other providers.

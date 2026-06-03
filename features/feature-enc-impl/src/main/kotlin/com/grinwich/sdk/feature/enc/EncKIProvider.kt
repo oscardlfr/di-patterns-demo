@@ -5,7 +5,8 @@ import com.grinwich.sdk.api.HashApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.SharedComponent
+import com.grinwich.sdk.contracts.provides
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
 import me.tatarka.inject.annotations.Scope
@@ -42,13 +43,13 @@ internal abstract class KIEncComponent(
  */
 class EncKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(EncryptionApi::class.java, HashApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KIEncComponent::class.create(logger = resolver.get(SdkLogger::class.java))
-        return mapOf(
-            EncryptionApi::class.java to component.encryption,
-            HashApi::class.java to component.hash,
-        )
-    }
+    // Both services come from ONE @EncKIScope KIEncComponent. The memo builds it
+    // once per provider instance and shares it across the two factories, so eager
+    // pattern J builds the component once (byte-equivalent to the old build()).
+    private val component = SharedComponent<KIEncComponent>()
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.encryption },
+        HashApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.hash },
+    )
 }

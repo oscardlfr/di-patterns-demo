@@ -2,11 +2,14 @@ package com.grinwich.sdk.wiring.e2
 
 import com.grinwich.sdk.api.*
 import com.grinwich.sdk.contracts.AutoServiceEntry
+import com.grinwich.sdk.contracts.ServiceKey
+import com.grinwich.sdk.contracts.SharedComponent
 import com.grinwich.sdk.feature.ana.AnaFeatureId
 import com.grinwich.sdk.feature.ana.buildAnalyticsService
 import com.grinwich.sdk.feature.auth.AuthFeatureId
 import com.grinwich.sdk.feature.auth.buildAuthService
 import com.grinwich.sdk.feature.core.CoreFeatureId
+import com.grinwich.sdk.feature.enc.EncBundle
 import com.grinwich.sdk.feature.enc.EncFeatureId
 import com.grinwich.sdk.feature.enc.buildEncBundle
 import com.grinwich.sdk.feature.observability.ObservabilityFeatureId
@@ -19,55 +22,54 @@ import com.grinwich.sdk.feature.syn.buildSyncService
 /**
  * AutoServiceEntry definitions for Pattern E2 (lazy, DFS).
  *
- * Same entries as E, but using `AutoServiceEntry`, which declares
- * `serviceClasses` up front for indexing. Entries are installed at `init`
- * but BUILT only when the first `get<T>()` requires them.
- *
- * Replaces the legacy `AutoProvisionEntry<P>` that keyed by `Provisions`.
+ * Same entries as E, but using `AutoServiceEntry`, whose
+ * [AutoServiceEntry.services] map declares the keys up front for indexing.
+ * Entries are installed at `init` but BUILT only when the first `get<T>()`
+ * requires them; then every service factory of that feature runs once and the
+ * results are cached.
  */
 
 internal fun observabilityAutoEntry() = AutoServiceEntry(
     featureId = ObservabilityFeatureId::class.java,
-    serviceClasses = setOf(SdkLogger::class.java),
     persistent = true,
-    build = { mapOf(SdkLogger::class.java to buildLogger()) },
+    services = mapOf(ServiceKey(SdkLogger::class.java) to { buildLogger() }),
 )
 
 internal fun coreAutoEntry(config: SdkConfig, context: android.content.Context) = AutoServiceEntry(
     featureId = CoreFeatureId::class.java,
-    serviceClasses = setOf(SdkConfig::class.java, android.content.Context::class.java),
-    build = {
-        mapOf(
-            SdkConfig::class.java to config,
-            android.content.Context::class.java to context.applicationContext,
-        )
-    },
+    services = mapOf(
+        ServiceKey(SdkConfig::class.java) to { config },
+        ServiceKey(android.content.Context::class.java) to { context.applicationContext },
+    ),
 )
 
-internal fun encAutoEntry() = AutoServiceEntry(
-    featureId = EncFeatureId::class.java,
-    dependencies = setOf(ObservabilityFeatureId::class.java),
-    serviceClasses = setOf(EncryptionApi::class.java, HashApi::class.java),
-    build = { registry ->
-        val bundle = buildEncBundle(registry.get(SdkLogger::class.java))
-        mapOf(
-            EncryptionApi::class.java to bundle.encryption(),
-            HashApi::class.java to bundle.hash(),
-        )
-    },
-)
+internal fun encAutoEntry(): AutoServiceEntry {
+    // Both services come from ONE @EncScope component; the memo builds it once and
+    // shares it across the two factories. E2 builds every factory of a feature
+    // when that feature is first required, so without the memo the bundle would
+    // build twice and break scope sharing.
+    val bundle = SharedComponent<EncBundle>()
+    return AutoServiceEntry(
+        featureId = EncFeatureId::class.java,
+        dependencies = setOf(ObservabilityFeatureId::class.java),
+        services = mapOf(
+            ServiceKey(EncryptionApi::class.java) to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+            ServiceKey(HashApi::class.java) to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
+        ),
+    )
+}
 
 internal fun authAutoEntry() = AutoServiceEntry(
     featureId = AuthFeatureId::class.java,
     dependencies = setOf(ObservabilityFeatureId::class.java, EncFeatureId::class.java),
-    serviceClasses = setOf(AuthApi::class.java),
-    build = { registry ->
-        val auth = buildAuthService(
-            encryption = registry.get(EncryptionApi::class.java),
-            logger = registry.get(SdkLogger::class.java),
-        )
-        mapOf(AuthApi::class.java to auth)
-    },
+    services = mapOf(
+        ServiceKey(AuthApi::class.java) to { r ->
+            buildAuthService(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    ),
 )
 
 internal fun storAutoEntry() = AutoServiceEntry(
@@ -77,27 +79,25 @@ internal fun storAutoEntry() = AutoServiceEntry(
         CoreFeatureId::class.java,
         EncFeatureId::class.java,
     ),
-    serviceClasses = setOf(StorageApi::class.java),
-    build = { registry ->
-        val storage = buildStorageService(
-            context = registry.get(android.content.Context::class.java),
-            config = registry.get(SdkConfig::class.java),
-            encryption = registry.get(EncryptionApi::class.java),
-            hash = registry.get(HashApi::class.java),
-            logger = registry.get(SdkLogger::class.java),
-        )
-        mapOf(StorageApi::class.java to storage)
-    },
+    services = mapOf(
+        ServiceKey(StorageApi::class.java) to { r ->
+            buildStorageService(
+                context = r.get(android.content.Context::class.java),
+                config = r.get(SdkConfig::class.java),
+                encryption = r.get(EncryptionApi::class.java),
+                hash = r.get(HashApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    ),
 )
 
 internal fun anaAutoEntry() = AutoServiceEntry(
     featureId = AnaFeatureId::class.java,
     dependencies = setOf(ObservabilityFeatureId::class.java),
-    serviceClasses = setOf(AnalyticsApi::class.java),
-    build = { registry ->
-        val ana = buildAnalyticsService(registry.get(SdkLogger::class.java))
-        mapOf(AnalyticsApi::class.java to ana)
-    },
+    services = mapOf(
+        ServiceKey(AnalyticsApi::class.java) to { r -> buildAnalyticsService(r.get(SdkLogger::class.java)) },
+    ),
 )
 
 internal fun synAutoEntry() = AutoServiceEntry(
@@ -108,16 +108,16 @@ internal fun synAutoEntry() = AutoServiceEntry(
         AuthFeatureId::class.java,
         StorFeatureId::class.java,
     ),
-    serviceClasses = setOf(SyncApi::class.java),
-    build = { registry ->
-        val sync = buildSyncService(
-            auth = registry.get(AuthApi::class.java),
-            storage = registry.get(StorageApi::class.java),
-            encryption = registry.get(EncryptionApi::class.java),
-            logger = registry.get(SdkLogger::class.java),
-        )
-        mapOf(SyncApi::class.java to sync)
-    },
+    services = mapOf(
+        ServiceKey(SyncApi::class.java) to { r ->
+            buildSyncService(
+                auth = r.get(AuthApi::class.java),
+                storage = r.get(StorageApi::class.java),
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    ),
 )
 
 internal fun allAutoEntries(context: android.content.Context, config: SdkConfig) = listOf(

@@ -8,21 +8,28 @@ import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.api.SdkConfig
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.SharedComponent
+import com.grinwich.sdk.contracts.provides
 
-/** Storage provider with flavor [Flavor.DAGGER]. Consumed by pattern H. */
+/** Storage provider with flavor [Flavor.DAGGER]. Consumed by patterns H and H2. */
 class StorProvider : FeatureProvider() {
     override val flavor = Flavor.DAGGER
-    override val services = setOf(StorageApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val storage = buildStorageService(
-            context = resolver.get(Context::class.java),
-            config = resolver.get(SdkConfig::class.java),
-            encryption = resolver.get(EncryptionApi::class.java),
-            hash = resolver.get(HashApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(StorageApi::class.java to storage)
-    }
+    // @StorScope lives inside one DaggerStorComponent built fresh per call; the
+    // memo builds it once per provider instance so the scoped singleton survives
+    // lazy-mode (H2) re-dispatch. Eager (H) caches it anyway.
+    private val storage = SharedComponent<StorageApi>()
+    override val services = mapOf(
+        StorageApi::class.java provides { r ->
+            storage {
+                buildStorageService(
+                    context = r.get(Context::class.java),
+                    config = r.get(SdkConfig::class.java),
+                    encryption = r.get(EncryptionApi::class.java),
+                    hash = r.get(HashApi::class.java),
+                    logger = r.get(SdkLogger::class.java),
+                )
+            }
+        },
+    )
 }

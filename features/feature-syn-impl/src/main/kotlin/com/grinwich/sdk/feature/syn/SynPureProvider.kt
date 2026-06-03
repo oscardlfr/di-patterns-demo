@@ -7,20 +7,19 @@ import com.grinwich.sdk.api.SyncApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 
 /** Sync provider with flavor [Flavor.PURE]. Consumed by pattern I. */
 class SynPureProvider : FeatureProvider() {
     override val flavor = Flavor.PURE
-    override val services = setOf(SyncApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val sync = DefaultSyncService(
-            auth = resolver.get(AuthApi::class.java),
-            storage = resolver.get(StorageApi::class.java),
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(SyncApi::class.java to sync)
-    }
+    override val services = mapOf(
+        SyncApi::class.java provides { r ->
+            DefaultSyncService(
+                auth = r.get(AuthApi::class.java),
+                storage = r.get(StorageApi::class.java),
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    )
 }

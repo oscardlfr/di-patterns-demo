@@ -5,37 +5,25 @@ import com.grinwich.sdk.api.HashApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.SharedComponent
+import com.grinwich.sdk.contracts.provides
 
 /**
  * Encryption feature provider with flavor [Flavor.DAGGER].
- * Consumed by pattern H when filtering by DAGGER after discovery via ServiceLoader.
+ * Consumed by pattern H (eager) and pattern H2 (lazy-factory).
  */
 class EncProvider : FeatureProvider() {
     override val flavor = Flavor.DAGGER
-    override val services = setOf(EncryptionApi::class.java, HashApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val bundle = buildEncBundle(resolver.get(SdkLogger::class.java))
-        return mapOf(
-            EncryptionApi::class.java to bundle.encryption(),
-            HashApi::class.java to bundle.hash(),
-        )
-    }
-
-    /**
-     * Pattern H2 (lazy-factory): the `@EncScope` Dagger component is built once
-     * (cheap — only allocates the scope holder), but each service is deferred to
-     * its own first `get()`. Asking for `EncryptionApi` never instantiates
-     * `HashApi`, and vice-versa; `@EncScope` owns each singleton's lifecycle, so
-     * the factory only defers — Dagger guarantees identity. Consumed by a
-     * Resolver with `lazyServices = true`; pattern H still calls [build].
-     */
-    override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> {
-        val bundle = buildEncBundle(resolver.get(SdkLogger::class.java))
-        return mapOf(
-            EncryptionApi::class.java to { bundle.encryption() },
-            HashApi::class.java to { bundle.hash() },
-        )
-    }
+    // Both services come from ONE @EncScope DaggerEncComponent. The memo builds
+    // that component once per provider instance and shares it across the two
+    // factories, so asking for one service never rebuilds the component (which
+    // would break scope sharing). @EncScope owns each service's identity; the
+    // Resolver never memoizes. In H2 the sibling stays deferred until its own
+    // get() — only the first-accessed service triggers the component build.
+    private val bundle = SharedComponent<EncBundle>()
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+        HashApi::class.java provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
+    )
 }
