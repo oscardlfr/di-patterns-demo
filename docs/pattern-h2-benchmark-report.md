@@ -64,7 +64,10 @@ Mediana de `timeNs`, run coherente 2026-06-03 (S22 Ultra, `profiling.mode=None`)
   H2 **no los construye** -> 4,2× mas rapido. Es el caso de uso que justifica el patron:
   un componente con scope que publica muchos servicios de los que la app usa pocos.
 - **heavyFull (el reverso honesto):** si acabas usando los 6, H2 es ~1,9% mas lento — paga el
-  dispatch por-servicio y unas pocas allocs extra de lambdas, sin ahorrar nada.
+  overhead del dispatch por-servicio (lookup + el accessor del `@Scope`/`SharedComponent`),
+  sin ahorrar nada. El dispatch warm es puro: sin cache en el Resolver y, tras inlinear
+  `SharedComponent` + despachar `factory(this)` directo (sin wrapper), sin allocations por
+  `get()` — su coste warm re-validado (~125 ns) queda al nivel del baseline (~119 ns).
 - **realEncResolve (el grafo real):** H2 es **+5% mas lento**. `Hash` (`DefaultHashService`)
   es tan barato de construir que el overhead del dispatch lazy supera al ahorro de no
   construirlo. **En el grafo actual del demo, H2 es una ligera perdida neta.**

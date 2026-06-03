@@ -275,7 +275,7 @@ otros feature-impl.
 |--------|----------------------------------|
 | D / sdk-wiring | Wiring cachea `_enc: EncBundle?`, `_auth: AuthApi?`, ... + llama factories publicas con `ensureXxx()` manual |
 | E | `ServiceEntry` con `featureId = EncFeatureId::class.java` marker + topological sort |
-| E2 | `AutoServiceEntry` con `serviceClasses` upfront + DFS on-demand |
+| E2 | `AutoServiceEntry` con `services` map (claves upfront) + DFS on-demand |
 | G | Factory functions publicas (`buildEncBundle(logger)`, `buildAuthService(enc, logger)`) con cache `@Volatile` en el wiring |
 | H | `EncProvider : FeatureProvider() { flavor = DAGGER }` — wiring filtra ServiceLoader por flavor |
 | I | `EncPureProvider : FeatureProvider() { flavor = PURE }` — mismo Resolver que H |

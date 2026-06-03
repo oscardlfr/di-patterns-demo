@@ -95,8 +95,10 @@ mismo tipo conviven en paralelo (p.ej. `get(StorageApi, "fake")` vs
 `get(StorageApi, "real")`); el override guard es por-`ServiceKey`. Se mantiene
 **deliberadamente aparte del mainline** para que las patrones comunes
 (H/I/J/K/H2/E2) no paguen ni la allocation de `ServiceKey` ni el hash estructural
-por `get()` — el coste exacto (`Class` vs `ServiceKey` en warm-resolve) lo aísla
-`QualifierBenchmark`.
+por `get()`. `QualifierBenchmark` aísla el coste exacto (S22 Ultra, warm-resolve):
+`resolveWarm_mainline_Class` **~37 ns** vs `resolveWarm_qualifier_ServiceKey`
+**~44 ns** — **+18 % (~7 ns) por `get()`**. Ese ~18 % es justo lo que el mainline
+`Class<*>` se ahorra en cada resolución.
 
 ### 1.4 SDK boundary y aislamiento real
 
