@@ -120,29 +120,33 @@ fun buildEncBundle(logger: SdkLogger): EncBundle =
   `ServiceRegistry`/`AutoServiceRegistry` resuelve dependencias automaticamente.
 - **G**: factory functions directas (`buildEncBundle`, `buildAuthService`) con cache
   `@Volatile` en el wiring.
-- **H/I/J/K**: `FeatureProvider.build(resolver)` llama `resolver.get(EncryptionApi::class.java)`
-  — el DFS del Resolver resuelve providers implicitamente.
+- **H/I/J/K**: el constructor por-servicio de `FeatureProvider.services` llama
+  `resolver.get(EncryptionApi::class.java)` — el DFS del Resolver resuelve providers
+  implicitamente.
 
 ### Pattern H -- FeatureProvider (Flavor.DAGGER) + DFS Resolver
 
 ```kotlin
 class AuthProvider : FeatureProvider() {
     override val flavor = Flavor.DAGGER
-    override val services = setOf(AuthApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val auth = buildAuthService(
-            encryption = resolver.get(EncryptionApi::class.java),  // DFS auto-build
-            logger = resolver.get(SdkLogger::class.java),          // DFS auto-build
-        )
-        return mapOf(AuthApi::class.java to auth)
-    }
+    // buildAuthService() crea un componente fresco por llamada; el memo lo
+    // construye 1 vez por instancia de provider (la identidad la posee @AuthScope).
+    private val auth = SharedComponent<AuthApi>()
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            auth { buildAuthService(
+                encryption = r.get(EncryptionApi::class.java),  // DFS auto-build
+                logger = r.get(SdkLogger::class.java),          // DFS auto-build
+            ) }
+        },
+    )
 }
 ```
 
-El resolver construye la cadena automaticamente: `get<AuthApi>()` -> `AuthProvider.build()` ->
-`resolver.get(EncryptionApi)` -> `EncProvider.build()` (devuelve mapa con EncryptionApi + HashApi
-del mismo Component Dagger).
+El resolver construye la cadena automaticamente: `get<AuthApi>()` -> constructor de
+`AuthApi` en `AuthProvider.services` -> `resolver.get(EncryptionApi)` -> constructor de
+`EncProvider.services` (el componente `@EncScope` publica EncryptionApi + HashApi).
 
 ### Pattern I -- FeatureProvider (Flavor.PURE, zero DI framework)
 

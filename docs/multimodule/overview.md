@@ -187,7 +187,7 @@ Necesitas KMP (iOS, macOS, WASM)?
 
 | Termino | Definicion |
 |---------|-----------|
-| **FeatureProvider** | Clase base neutra en `di-contracts` con tag `Flavor` y `build(resolver)` que devuelve `Map<Class<*>, Any>`. Reemplaza a la antigua jerarquia `Provisions` |
+| **FeatureProvider** | Clase base neutra en `di-contracts` con tag `Flavor` y `services: Map<ServiceKey, (Resolver) -> Any>` (clave = servicio + qualifier opcional, valor = constructor por-servicio). Reemplaza a la antigua jerarquia `Provisions` |
 | **Flavor** | Enum `{ DAGGER, PURE, KI, SYNTHETIC }` que discrimina proveedores dentro del mismo ServiceLoader. Los wirings H/I/J filtran por flavor |
 | **SyntheticFeatureProvider** | Provider inyectado por el wiring en `init()` para publicar `Context` + `SdkConfig` como servicios normales (no hay path especial `bootstrap`) |
 | **Bundle (local)** | Interfaz `internal` a una feature-impl que agrupa multiples servicios del mismo Component (p.ej. `EncBundle`). Reemplaza al antiguo concepto global de `Provisions` |

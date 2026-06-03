@@ -467,39 +467,42 @@ la lambda y la ejecuta cuando toca. `sdk-wiring` nunca importa Components.
 
 **Compatibilidad: MUY ALTA**
 
-Misma base de provision interfaces per-feature que D/E. Evolución de E: `serviceClasses`
-permite indexar `Service → Entry` al hacer `install()`. `get<T>()` dispara
+Misma base de provision interfaces per-feature que D/E. Evolución de E: las **claves**
+del map `services` indexan `Service → Entry` al hacer `install()`. `get<T>()` dispara
 DFS recursivo que construye solo lo necesario. Sin Feature enum.
 El wiring vive en `sdk/wiring-e2/`.
 
 ```
 sdk/di-contracts/
-  // Provision interfaces + scopes + AutoFeatureEntry, AutoRegistry (infra)
+  // Provision interfaces + scopes + AutoServiceEntry, AutoServiceRegistry (infra)
 
 feature-auth:impl/
   internal interface AuthComponent : AuthProvisions { ... }
 
-  val authEntry = AutoFeatureEntry(
-    componentClass = AuthComponent::class.java,
-    dependencies = setOf(CoreProvisions::class.java, EncProvisions::class.java),
-    serviceClasses = setOf(AuthApi::class.java),  // ← clave para indexar
-    build = { registry ->
-      DaggerAuthComponent.builder()
-        .core(registry.component(CoreProvisions::class.java))
-        .enc(registry.component(EncProvisions::class.java))
-        .build()
-    },
-    services = { c -> mapOf(AuthApi::class.java to c.auth()) },
+  // serviceClasses (Set) + build (Map eager) se colapsaron en UN solo map
+  // services: ServiceKey → constructor por-servicio. Las claves SON los servicios.
+  val authEntry = AutoServiceEntry(
+    featureId = AuthFeatureId::class.java,
+    dependencies = setOf(CoreFeatureId::class.java, EncFeatureId::class.java),
+    services = mapOf(
+      ServiceKey(AuthApi::class.java) to { registry ->
+        DaggerAuthComponent.builder()
+          .core(registry.get(CoreCryptoApi::class.java))
+          .enc(registry.get(EncryptionApi::class.java))
+          .build()
+          .auth()
+      },
+    ),
   )
 
 sdk-wiring/
-  val registry = AutoRegistry()
-  allEntries().forEach { registry.install(it) }
+  val registry = AutoServiceRegistry()
+  registry.installAll(allEntries())
   // Consumer: registry.get<AuthApi>() — auto-builds Auth + Enc + Core on demand
 ```
 
-La lambda `build` se ejecuta dentro de `:impl` — accede a `DaggerAuthComponent`.
-El registry solo ve `Class<*>` y lambdas. `sdk-wiring` nunca importa Components.
+Cada constructor por-servicio se ejecuta dentro de `:impl` — accede a `DaggerAuthComponent`.
+El registry solo ve `Class<*>`/`ServiceKey` y lambdas. `sdk-wiring` nunca importa Components.
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
@@ -712,10 +715,12 @@ dependencias) — el facade crece linealmente con cada feature. H elimina ese wi
 cada provider declara sus dependencias implícitamente y el resolver las construye
 automáticamente. El wiring module es inmutable.
 
-**Diferenciador vs E2:** E2 usa `AutoFeatureEntry` con `serviceClasses` explícitos
-para indexar Service -> Entry. H usa `FeatureProvider` con dependencias implícitas
-dentro de la lambda `build`. H tiene menos boilerplate (~8 líneas vs ~15 de E2) y
-zero `@Suppress("UNCHECKED_CAST")`. Ambos escalan a 50+ sin editar el facade.
+**Diferenciador vs E2:** E2 usa `AutoServiceEntry`, cuyas **claves del map `services`**
+(`ServiceKey`) indexan Service -> Entry. H usa `FeatureProvider` con dependencias
+implícitas dentro de los constructores por-servicio. Ambos comparten ahora la misma forma
+de contrato (`services: Map<ServiceKey, (...) -> Any>`); H tiene menos boilerplate (~8
+líneas vs ~15 de E2) y zero `@Suppress("UNCHECKED_CAST")`. Ambos escalan a 50+ sin editar
+el facade.
 
 **Pro:**
 - Wiring module inmutable — zero edición al añadir features.

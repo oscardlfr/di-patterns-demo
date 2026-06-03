@@ -64,18 +64,23 @@ O2/P2/Q2 difieren el singleton en el **punto de inyeccion** (`Lazy<T>` del
 framework, grafo compile-time). H/H2 son runtime (ServiceLoader + `Resolver`
 DFS), y el eje lazy de H2 es **service-granular en la frontera del Resolver**:
 
-| Aspecto | H (eager-en-build) | H2 (lazy-factory) |
-|---------|--------------------|--------------------|
-| **Contribucion** | `build()` -> `Map<Class, Any>` materializado | `buildLazy()` -> `Map<Class, () -> Any>` (factory por servicio) |
-| **Resolver** | cachea el map; el Resolver **posee** el singleton | despacha la factory; **no memoiza** |
-| **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) |
+| Aspecto | H (eager) | H2 (lazy-factory) |
+|---------|-----------|--------------------|
+| **Contribucion** | `services: Map<ServiceKey, (Resolver) -> Any>` (constructor por-servicio) | **idéntico** — el mismo map; la contribución NO cambia entre ejes |
+| **Resolver** | invoca cada constructor 1 vez al primer acceso y **cachea**; el Resolver **posee** el singleton | despacha el constructor en cada `get()`; **no memoiza** |
+| **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) o un **`SharedComponent`** a nivel de provider |
 | **Granularidad** | provider (todos sus servicios de golpe) | **servicio** (cada uno a su propio `get()`) |
 | **Tracking** | `builtFeatureCount` (por-provider) | `builtFeatureCount` identico; la laziness por-servicio se prueba con contadores de construccion en `ResolverTest` |
 
-H2 traduce `register(clazz, () -> T)` a este Resolver: el componente `@Scope` se
-crea una vez, pero `{ component.encryption() }` solo instancia `Encryption` cuando
-se pide — `Hash` queda diferido. La identidad la pone el scope, no el Resolver
-(contrato: la factory debe ser idempotente, delegar a un scope o capturar un valor).
+El contrato `services` es el **mismo** en ambos ejes (`Map<ServiceKey, (Resolver) -> Any>`):
+lo único que cambia es el **modo del Resolver** (flag `lazyServices`). En H el
+Resolver invoca cada constructor una vez y cachea (es el dueño). En H2 despacha el
+constructor en cada `get()` sin memoizar: pedir `EncryptionApi` instancia
+`Encryption`, pero el constructor de `HashApi` no se invoca hasta su propio `get()`
+— queda diferido. La identidad del singleton la posee el scope del constructor, no
+el Resolver: un `@Scope` del framework (Dagger DoubleCheck) o un `SharedComponent`
+a nivel de provider (memo per-instancia que construye el componente compartido una
+sola vez para los servicios hermanos).
 
 ---
 

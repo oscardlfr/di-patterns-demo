@@ -35,9 +35,9 @@ literales del código.
 | Campo | Tipo | Propósito |
 |---|---|---|
 | `lock` | `Any` | Monitor para `synchronized()` |
-| `serviceIndex` | `HashMap<Class<*>, FeatureProvider>` | Mapping `serviceClass → provider que la publica`. Poblado por `register()` |
-| `built` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo `build()` ya completó con éxito |
-| `resolvedServices` | `ConcurrentHashMap<Class<*>, Any>` | Cache de instancias resueltas. Fast-path de `get()` |
+| `serviceIndex` | `HashMap<ServiceKey, FeatureProvider>` | Mapping `ServiceKey → provider que la publica`. Poblado por `register()` |
+| `built` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo build ya completó con éxito |
+| `resolvedServices` | `ConcurrentHashMap<ServiceKey, Any>` | Cache de instancias resueltas (modo eager). Fast-path de `get()` |
 | `buildingProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo `build()` está en curso. Detector de ciclos |
 | `failedProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo último `build()` lanzó. Bloquea reintentos |
 | `persistentByClass` | `ConcurrentHashMap<KClass<out FeatureProvider>, FeatureProvider>` | Dedup O(1) de providers persistentes (logger, etc.) |
@@ -48,21 +48,40 @@ literales del código.
 ```kotlin
 abstract class FeatureProvider : FeatureContribution {
     abstract val flavor: Flavor
-    abstract override val services: Set<Class<*>>
     override val persistent: Boolean = false
-    abstract fun build(resolver: Resolver): Map<Class<*>, Any>
+    abstract val services: Map<ServiceKey, (Resolver) -> Any>
 }
 ```
 
-- `services`: declara qué interfaces publica el provider. Es el contrato visible
-  al `Resolver`. Las claves del map devuelto por `build()` deben coincidir
-  exactamente con este set (`ServiceNotAvailableException` en caso contrario).
-- `build(resolver)`: construye las instancias. Las dependencias se solicitan
-  llamando a `resolver.get(OtherService::class.java)` desde dentro de `build()`.
+- `services`: única fuente de verdad de lo que publica el provider. Mapea cada
+  `ServiceKey` (tipo de servicio + qualifier opcional) a un **constructor
+  por-servicio** invocado bajo demanda con el `Resolver`. Un solo miembro
+  reemplaza al antiguo triplete `services: Set` (claves) + `build()` (eager) +
+  `buildLazy()` (lazy). Las claves del map **son** los servicios publicados: el
+  emparejamiento clave→servicio es estructural, conocido en `register()` sin
+  construir nada (ya no hay un chequeo en runtime de que el map devuelto coincida
+  con un set declarado aparte).
+- `ServiceKey(type, qualifier = null)`: clave neutra. Un qualifier `null` es el
+  caso común; un tag no-nulo deja que varios providers publiquen el **mismo**
+  tipo, desambiguado en `resolver.get(type, qualifier)`. El helper infijo
+  `provides` mantiene terso el caso común:
+  `AuthApi::class.java provides { r -> DefaultAuthService(r.get(SdkLogger::class.java)) }`.
+- El **constructor por-servicio** construye la instancia. Las dependencias se
+  solicitan llamando a `resolver.get(OtherService::class.java)` desde dentro del
+  constructor. Un provider multi-servicio cuyos servicios salen de un mismo
+  componente `@Scope` memoiza ese componente con un `SharedComponent` para
+  construirlo una sola vez y compartirlo entre los servicios hermanos.
 - `persistent`: si `true`, las instancias publicadas sobreviven a `clear()`
   (caso típico: logger, ApplicationContext).
 - `flavor`: tag para que cada wiring (H, I, J, K) filtre los providers que le
   competen al cargarlos vía `ServiceLoader`.
+
+El **modo del Resolver** decide cómo se ejecutan esos constructores: en eager
+(H/I/J/K) el Resolver invoca cada constructor una vez al primer acceso y cachea
+el resultado (byte-equivalente al antiguo `build()`); en lazy (H2) registra los
+constructores y despacha cada uno en su propio primer `get()` sin memoizar — la
+identidad del singleton la posee el scope del constructor (un `@Scope` del
+framework, o un `SharedComponent` a nivel de provider).
 
 ### 1.4 SDK boundary y aislamiento real
 
@@ -522,21 +541,21 @@ nonPersistentBuiltCount = 0
       synchronized(lock) — adquirido
         double-check: aún no built / no failed / no building
         buildingProviders.add(NetworkProvider)
-        NetworkProvider.build(resolver)            ← (1) inicia build de Network
-          resolver.get(SecurityApi)                  ← llamada anidada a get()
+        invoca NetworkProvider.services (constructores)  ← (1) inicia build de Network
+          resolver.get(SecurityApi)                  ← llamada anidada a get() desde el constructor
             resolvedServices[SecurityApi] → MISS
             serviceIndex[SecurityApi] = SecurityProvider
             ensureBuilt(SecurityProvider)
               synchronized(lock) — REENTRADA (mismo thread, monitor reentrante)
                 buildingProviders.add(SecurityProvider)
-                SecurityProvider.build(resolver)   ← (2) inicia build de Security
+                invoca SecurityProvider.services   ← (2) inicia build de Security
                   resolver.get(CoreCrypto)
                     resolvedServices[CoreCrypto] → MISS
                     serviceIndex[CoreCrypto] = CoreProvider
                     ensureBuilt(CoreProvider)
                       synchronized(lock) — REENTRADA
                         buildingProviders.add(CoreProvider)
-                        CoreProvider.build(resolver) → returns { CoreCrypto: <Impl> }
+                        invoca CoreProvider.services → { CoreCrypto: <Impl> }
                         resolvedServices[CoreCrypto] = <Impl>
                         built.add(CoreProvider)
                         nonPersistentBuiltCount = 1
@@ -544,7 +563,7 @@ nonPersistentBuiltCount = 0
                     [vuelta a resolver.get(CoreCrypto)]
                     re-lectura: resolvedServices[CoreCrypto] → HIT
                     return castOrThrow(CoreCrypto, <Impl>) → <Impl>
-                  SecurityProvider.build returns { SecurityApi: <Impl(crypto)> }
+                  SecurityProvider.services → { SecurityApi: <Impl(crypto)> }
                   resolvedServices[SecurityApi] = <Impl>
                   built.add(SecurityProvider)
                   nonPersistentBuiltCount = 2
@@ -552,7 +571,7 @@ nonPersistentBuiltCount = 0
             [vuelta a resolver.get(SecurityApi)]
             re-lectura: resolvedServices[SecurityApi] → HIT
             return castOrThrow(SecurityApi, <Impl>) → <Impl>
-          NetworkProvider.build returns { NetworkClient: <Impl(securityApi)> }
+          NetworkProvider.services → { NetworkClient: <Impl(securityApi)> }
           resolvedServices[NetworkClient] = <Impl>
           built.add(NetworkProvider)
           nonPersistentBuiltCount = 3
@@ -577,11 +596,20 @@ nonPersistentBuiltCount = 3
 ```
 
 > **Nota.** El trace ejemplo asume que `CoreProvider`, `SecurityProvider` y
-> `NetworkProvider` no necesitan `Context` ni `SdkConfig` en su `build()`. Si
-> alguno los pidiese, el trace mostraría una resolución adicional sobre el
-> `SyntheticFeatureProvider` (mismo flujo: `ensureBuilt(synthetic) →
-> synthetic.build(resolver) = provided`), poblando `resolvedServices` con
+> `NetworkProvider` no necesitan `Context` ni `SdkConfig` en sus constructores.
+> Si alguno los pidiese, el trace mostraría una resolución adicional sobre el
+> `SyntheticFeatureProvider` (mismo flujo: `ensureBuilt(synthetic) →` se invoca
+> su constructor por-servicio `= provided`), poblando `resolvedServices` con
 > `{ Context, SdkConfig }` antes de continuar la cascada.
+
+> **Modo.** Este trace es el del Resolver **eager** (H/I/J/K): cada constructor
+> corre bajo el `lock` con su provider en `buildingProviders`, así que un
+> cross-cycle se detecta nativamente aquí (vía `buildingProviders`). En el
+> Resolver **lazy** (H2) `ensureBuilt` solo registra los constructores sin
+> invocarlos; cada uno despacha en su propio `get()` fuera del lock, de modo que
+> un cross-cycle alcanzable únicamente a través de un constructor diferido
+> recursa hasta provocar un `StackOverflowError`, que la frontera de despacho
+> convierte en la `CircularDependencyException` tipada.
 
 ### Reglas del trace
 
@@ -592,7 +620,7 @@ nonPersistentBuiltCount = 3
 | Debe reflejar llamadas reales | Cada línea corresponde a una invocación o mutación de campo en el código. |
 | Debe mostrar fast-path vs build-path | Las dos rutas aparecen explícitamente: la de `MISS → ensureBuilt` y la de `HIT → return`. |
 | Debe mostrar reentrancia DFS implícita | Visible en la indentación: tres niveles de `synchronized(lock)` reentrante en el mismo thread. |
-| Debe ser consistente con código `FeatureProvider` | `services`, `build()` y `resolver.get()` aparecen tal cual están definidos en la API. |
+| Debe ser consistente con código `FeatureProvider` | El map `services` (constructores por-servicio) y `resolver.get()` aparecen tal cual están definidos en la API. |
 
 ---
 
@@ -855,7 +883,7 @@ package com.empresa.feature.payment
 
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 import com.empresa.feature.core.CoreCryptoApi
 import com.empresa.feature.payment.api.PaymentApi
 import com.empresa.feature.payment.api.RefundApi
@@ -864,20 +892,16 @@ class PaymentFeatureProvider : FeatureProvider() {
 
     override val flavor = Flavor.DAGGER     // o PURE / KI según el wiring objetivo
 
-    override val services: Set<Class<*>> = setOf(
-        PaymentApi::class.java,
-        RefundApi::class.java,
+    // Las claves SON los servicios publicados; cada valor es el constructor
+    // por-servicio que el Resolver invoca bajo demanda.
+    override val services = mapOf(
+        PaymentApi::class.java provides { r ->
+            DefaultPaymentService(r.get(CoreCryptoApi::class.java))
+        },
+        RefundApi::class.java provides { r ->
+            DefaultRefundService(r.get(PaymentApi::class.java))
+        },
     )
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val crypto = resolver.get(CoreCryptoApi::class.java)
-        val payment = DefaultPaymentService(crypto)
-        val refund  = DefaultRefundService(payment)
-        return mapOf(
-            PaymentApi::class.java to payment,
-            RefundApi::class.java  to refund,
-        )
-    }
 }
 ```
 
@@ -885,12 +909,12 @@ Reglas:
 
 - `clase concreta` con visibilidad `public` (ServiceLoader la instancia
   reflexivamente).
-- `services` declara **todas** las interfaces publicadas; las claves del map
-  retornado por `build()` deben ser **exactamente** ese set.
+- Las claves de `services` declaran **todas** las interfaces publicadas; ya no
+  hay un set aparte que deba coincidir — el emparejamiento es estructural.
 - `register()` en el SDK ya está cubierto por `ServiceLoader` + `Resolver`. El
   feature no llama a `register` ni inicia el SDK.
-- `resolver.get()` se usa **dentro de `build()`** para obtener deps; nunca se
-  almacena el `resolver` para uso posterior.
+- `resolver.get()` se usa **dentro del constructor por-servicio** para obtener
+  deps; nunca se almacena el `resolver` para uso posterior.
 
 ### 9.3 Registrar en `ServiceLoader`
 
@@ -1145,17 +1169,20 @@ Cada `feature-X-impl` puede usar Dagger internamente para construir su
 servicio dentro de `build()`:
 
 ```kotlin
-override fun build(resolver: Resolver): Map<Class<*>, Any> {
-    val component = DaggerEncComponent.factory().create(
-        crypto = resolver.get(CoreCryptoApi::class.java),
-        config = resolver.get(SdkConfig::class.java),
-    )
-    return mapOf(EncryptionApi::class.java to component.encryption())
-}
+override val services = mapOf(
+    EncryptionApi::class.java provides { r ->
+        DaggerEncComponent.factory().create(
+            crypto = r.get(CoreCryptoApi::class.java),
+            config = r.get(SdkConfig::class.java),
+        ).encryption()
+    },
+)
 ```
 
 Esto es decisión interna del feature: puede usar Dagger, kotlin-inject, Koin o
-constructores manuales. El Resolver no lo nota.
+constructores manuales. El Resolver no lo nota. (Si el componente publicase
+varios servicios, se memoiza con un `SharedComponent` para construirlo una sola
+vez — ver sección de wiring lazy H2.)
 
 ### 13.3 Reemplazable
 

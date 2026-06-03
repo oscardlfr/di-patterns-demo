@@ -70,7 +70,7 @@ Los 17 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, H2,
 | E2 -- Auto-Init Registry | `sdk/wiring-e2` | Dagger 2 | AutoProvisionRegistry cataloga entries en init, DFS construye bajo demanda en get<T>() | 66 + 129 entries |
 | G -- Factory Functions | `sdk/wiring-g` | Dagger 2 | Cada feature expone buildXxxProvisions(); DaggerXxxComponent queda interno al modulo | 107 |
 | H -- Auto-Discovery + Dagger | `sdk/wiring-h` | Dagger 2 | ServiceLoader descubre FeatureProvider, Resolver construye via DFS | 51 |
-| H2 -- Auto-Discovery + Dagger (lazy-factory) | `sdk/wiring-h2` | Dagger 2 | = H pero Resolver en modo `lazyServices`: cada provider aporta factories perezosas por servicio (`buildLazy`); cada servicio se instancia en su primer `get()`. Dagger `@Scope` retiene la identidad del singleton | ~55 |
+| H2 -- Auto-Discovery + Dagger (lazy-factory) | `sdk/wiring-h2` | Dagger 2 | = H: el **mismo** map `services` (constructor por-servicio); solo cambia el modo del Resolver (`lazyServices`): despacha cada constructor en su propio `get()` sin memoizar. La identidad del singleton la posee el `@Scope` del framework / un `SharedComponent` a nivel de provider | ~55 |
 | I -- Pure Resolver | `sdk/wiring-i` | Ninguno | ServiceLoader descubre PureFeatureProvider, Resolver construye via DFS. Zero codegen, zero framework | 54 |
 | K -- AndroidManifest Discovery | `sdk/wiring-k` | Dagger 2 | AndroidManifest `<meta-data>` descubre FeatureProvider via PackageManager, Resolver construye via DFS | 50 |
 | Q -- Hilt-style Dagger eager | `sdk/wiring-q` | Dagger 2 | @Component monolitico con @InstallIn modules por feature. Lista `modules=[...]` manual + facade con `when (clazz)` manual por API | ~60 |
