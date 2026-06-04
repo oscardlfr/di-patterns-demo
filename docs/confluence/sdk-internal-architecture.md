@@ -38,8 +38,8 @@ literales del código.
 | `serviceIndex` | `HashMap<Class<*>, FeatureProvider>` | Mapping `Class → provider que la publica`. Poblado por `register()` |
 | `built` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo build ya completó con éxito |
 | `resolvedServices` | `ConcurrentHashMap<Class<*>, Any>` | Cache de instancias resueltas (modo eager). Fast-path de `get()` |
-| `buildingProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo `build()` está en curso. Detector de ciclos |
-| `failedProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuyo último `build()` lanzó. Bloquea reintentos |
+| `buildingProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuya construcción (`ensureBuilt`) está en curso. Detector de ciclos |
+| `failedProviders` | `Set<FeatureProvider>` (ConcurrentHashMap-backed) | Providers cuya última construcción lanzó. Bloquea reintentos |
 | `persistentByClass` | `ConcurrentHashMap<KClass<out FeatureProvider>, FeatureProvider>` | Dedup O(1) de providers persistentes (logger, etc.) |
 | `nonPersistentBuiltCount` | `AtomicInteger` | Contador O(1) de features no-persistentes construidas |
 
@@ -83,6 +83,13 @@ el resultado (byte-equivalente al antiguo `build()`); en lazy (H2) registra los
 constructores y despacha cada uno en su propio primer `get()` sin memoizar — la
 identidad del singleton la posee el scope del constructor (un `@Scope` del
 framework, o un `SharedComponent` a nivel de provider).
+
+> **Nota terminológica:** en el resto del doc, «construir un provider» / «build»
+> = el paso (`ensureBuilt`) en que el Resolver invoca los constructores
+> por-servicio del map `services`. Ya no existe un método `provider.build()`; el
+> antiguo `build(resolver): Map` se disolvió en esos constructores. Donde el
+> texto diga que «el `build()` de un provider corre/lanza», léase: el Resolver
+> invoca los constructores de su map `services` durante `ensureBuilt`.
 
 ### 1.3.1 Variante qualifier (fuera del mainline)
 
@@ -151,7 +158,7 @@ por `get()`. `QualifierBenchmark` aísla el coste exacto (S22 Ultra, warm-resolv
 ```
 init()    : App → SdkFacade → Resolver.register(N providers) ───────► no build
 get<T>()  : App → SdkFacade → Resolver.get(T) ──┬─► fast-path (resolvedServices)
-                                                 └─► ensureBuilt() ─► provider.build() ─► (recursive resolver.get for deps)
+                                                 └─► ensureBuilt() ─► invoca services[T] (constructor) ─► (recursive resolver.get for deps)
 shutdown(): App → SdkFacade → Resolver.clear()
 ```
 
@@ -160,8 +167,8 @@ Capas:
 2. **SdkFacade** (`MultiModuleSdkH`) es un `object` con `_initialized: Boolean`
    y un `lifecycleLock`. Centraliza precondiciones y serializa init/shutdown.
 3. **Resolver** orquesta el grafo. Sólo lifecycle visible: `register`, `get`, `clear`.
-4. **FeatureProvider** describe contribuciones; ejecuta `build()` cuando se le
-   solicita.
+4. **FeatureProvider** describe contribuciones; sus constructores por-servicio
+   (`services`) los invoca el Resolver (en `ensureBuilt`) cuando se le solicita.
 
 ---
 
@@ -176,9 +183,9 @@ intercambiables sin reescribir el contrato.
 `get()` que lo requiera.
 
 **Trade-off real:** init cold ~104 µs (filtrado de `ServiceLoader` + N llamadas
-a `Resolver.register`). Construir todo eager añadiría el coste agregado de
-todos los `build()` al arranque (~6× para el SDK demo). Lazy paga el coste
-distribuido en el primer uso de cada feature.
+a `Resolver.register`). Construir todo eager añadiría el coste agregado de todas
+las construcciones (los constructores de cada `services`) al arranque (~6× para
+el SDK demo). Lazy paga el coste distribuido en el primer uso de cada feature.
 
 **Coste oculto:** la primera resolución cruzada paga la cascada (`Sync → Auth +
 Stor → Enc → Core` ≈ 6.8 µs en S22 Ultra).
@@ -190,9 +197,9 @@ Stor → Enc → Core` ≈ 6.8 µs en S22 Ultra).
 
 **Por qué no topo-sort:** el topo-sort exige declarar dependencias upfront
 (grafo explícito). El contrato actual de `FeatureProvider` no las pide; las
-deps son **implícitas**, descubiertas cuando `build()` llama a `resolver.get()`.
-Topo-sort obligaría a duplicar declaración (`services` + `dependencies`) con
-riesgo de drift.
+deps son **implícitas**, descubiertas cuando un constructor por-servicio de
+`services` llama a `resolver.get()`. Topo-sort obligaría a duplicar declaración
+(`services` + `dependencies`) con riesgo de drift.
 
 **Implicación:** los ciclos no se detectan al registrar — sólo cuando una
 resolución cruza el ciclo. La detección sigue siendo determinista
@@ -215,8 +222,10 @@ No hay warning, no hay log de discovery. La validación es siempre `get()`-time.
 
 ### 2.4 Runtime vs compile-time validation
 
-**Elegido:** runtime. El compilador no valida que cada `services` tenga un
-provider que lo publique, ni que `build()` devuelva exactamente esos servicios.
+**Elegido:** runtime. El compilador no valida que cada servicio publicado por un
+`services` sea resoluble (sus deps presentes en el classpath). El emparejamiento
+clave→constructor, en cambio, es estructural (un mismo map): no hay un set
+declarado aparte que pueda divergir.
 
 **Mitigación canónica:** test integración en CI que llame `sdk.init(...)` y
 luego `sdk.get(X)` para cada `X` esperado. Si falla, falla CI, no producción.
@@ -287,12 +296,14 @@ fun init(context: Context, config: SdkConfig) {
    - En caso contrario, recorre `provider.services` y rellena `serviceIndex`.
 7. `_initialized = true` y se libera el lock.
 
-**Punto clave:** ninguna `build()` corre durante init —ni siquiera la del
-sintético. `built`, `buildingProviders`, `failedProviders` y
+**Punto clave:** ningún constructor de `services` corre durante init —ni
+siquiera el del sintético. `built`, `buildingProviders`, `failedProviders` y
 `resolvedServices` quedan vacíos. La primera vez que la app pida `Context` o
-`SdkConfig` (típicamente porque otro provider los solicita en su `build()`),
-el `Resolver` ejecutará `ensureBuilt(synthetic) → synthetic.build(this) →
-provided` y entonces poblará `resolvedServices` con el map sintético.
+`SdkConfig` (típicamente porque otro provider los solicita en el constructor de
+uno de sus servicios), el `Resolver` ejecutará `ensureBuilt(synthetic)` —que
+invoca los constructores de `synthetic.services` (constantes que devuelven el
+valor `provided` capturado)— y entonces poblará `resolvedServices` con el map
+sintético.
 
 ### 3.3 Fallos silenciosos reales
 
@@ -345,7 +356,8 @@ es DAGGER y el feature usa Dagger internamente para construir; en ese caso es
 una decisión interna del feature, no impuesta por el SDK).
 
 Consecuencia: añadir un feature nuevo no implica tocar el SDK ni decidir su
-framework. El feature-impl elige cómo construir sus instancias en `build()`.
+framework. El feature-impl elige cómo construir sus instancias en los
+constructores por-servicio de `services`.
 
 ### 4.3 Delegación real de `sdk.get()`
 
@@ -400,7 +412,8 @@ fun <T : Any> get(clazz: Class<T>): T {
     // (c) Construcción si es necesaria
     ensureBuilt(provider)
 
-    // (d) Re-lectura del cache (poblado por ensureBuilt vía build())
+    // (d) Re-lectura del cache (poblado por ensureBuilt al invocar los
+    //     constructores de services)
     val resolved = resolvedServices[clazz]
         ?: throw ServiceNotAvailableException(clazz.simpleName, provider::class.java.simpleName)
 
@@ -440,8 +453,9 @@ private fun ensureBuilt(provider: FeatureProvider) {
 
         buildingProviders.add(provider)
         try {
-            val map = provider.build(this)               // (A) puede llamar resolver.get() recursivamente
-            for ((svc, inst) in map) resolvedServices[svc] = inst
+            // (A) invoca cada constructor por-servicio (eager); cada factory
+            //     puede llamar resolver.get() recursivamente
+            for ((svc, factory) in provider.services) resolvedServices[svc] = factory(this)
             built.add(provider)                          // LAST — gate para otros threads
             if (!provider.persistent) nonPersistentBuiltCount.incrementAndGet()
         } catch (e: DependencyResolutionException) {
@@ -458,10 +472,10 @@ private fun ensureBuilt(provider: FeatureProvider) {
 
 Notas:
 
-- (A) `provider.build(this)` puede llamar `resolver.get(...)` para sus deps.
-  Esa llamada vuelve a entrar en `get()` arriba. Si la dep ya está en
-  `resolvedServices` → fast-path. Si no, recurre en `ensureBuilt()` con el
-  mismo `lock` — Java/Kotlin permiten reentrada del monitor en el mismo
+- (A) cada constructor de `provider.services` puede llamar `resolver.get(...)`
+  para sus deps. Esa llamada vuelve a entrar en `get()` arriba. Si la dep ya
+  está en `resolvedServices` → fast-path. Si no, recurre en `ensureBuilt()` con
+  el mismo `lock` — Java/Kotlin permiten reentrada del monitor en el mismo
   thread.
 - (B) Las `DependencyResolutionException` que surjan de la cadena (ciclo,
   no provider transitivo, dep ya fallida, etc.) se **propagan sin marcar
@@ -483,12 +497,13 @@ Notas:
 
 ### 5.5 DFS reentrante en mismo thread
 
-Si en `(A)` el `build()` llama a `resolver.get(Self)` (auto-dependencia) o
-`resolver.get(Other)` donde `Other.build()` termina llamando a
-`resolver.get(Self)`, el thread re-entra en `synchronized(lock)` (reentrada
-JVM permitida). Al chequear `if (provider in buildingProviders)` encuentra
-al provider ya en proceso → `CircularDependencyException`. El stack no se
-profundiza más allá del ciclo detectado.
+Si en `(A)` un constructor de `services` llama a `resolver.get(Self)`
+(auto-dependencia) o `resolver.get(Other)` donde un constructor de `Other`
+termina llamando a `resolver.get(Self)`, el thread re-entra en
+`synchronized(lock)` (reentrada JVM permitida). Al chequear `if (provider in
+buildingProviders)` encuentra al provider ya en proceso →
+`CircularDependencyException`. El stack no se profundiza más allá del ciclo
+detectado.
 
 ---
 
@@ -498,11 +513,11 @@ profundiza más allá del ciclo detectado.
 > `CoreProvider`, `SecurityProvider`, `NetworkProvider`.
 >
 > **Dependencias declaradas en código:**
-> - `CoreProvider.services = { CoreCrypto::class.java }` (sin deps)
-> - `SecurityProvider.services = { SecurityApi::class.java }`,
->   `build()` llama `resolver.get(CoreCrypto::class.java)`
-> - `NetworkProvider.services = { NetworkClient::class.java }`,
->   `build()` llama `resolver.get(SecurityApi::class.java)`
+> - `CoreProvider.services = mapOf(CoreCrypto::class.java provides { ... })` (sin deps)
+> - `SecurityProvider.services = mapOf(SecurityApi::class.java provides { r -> ... })`,
+>   cuyo constructor llama `r.get(CoreCrypto::class.java)`
+> - `NetworkProvider.services = mapOf(NetworkClient::class.java provides { r -> ... })`,
+>   cuyo constructor llama `r.get(SecurityApi::class.java)`
 >
 > Todos `Flavor.DAGGER` (filtro del wiring asumido).
 
@@ -521,7 +536,7 @@ profundiza más allá del ciclo detectado.
   .filter { it.flavor == Flavor.DAGGER }    ← los tres pasan
   .forEach { resolver.register(it) }
 
-[step 3] register phase — sólo indexación, no se invoca build()
+[step 3] register phase — sólo indexación, no se invoca ningún constructor de services
 register(CoreProvider)
   serviceIndex[CoreCrypto::class.java] = CoreProvider
 register(SecurityProvider)
@@ -678,9 +693,10 @@ synchronized(lock) {
 
 `Object.wait()`/`notify()` y la directiva `synchronized` usan monitores
 reentrantes. Si un thread T entra en `synchronized(lock)` por primera vez y
-durante `provider.build(this)` llama a otro `ensureBuilt()` que vuelve a
-ejecutar `synchronized(lock)`, el monitor incrementa su counter (no se
-bloquea). Esto permite el DFS recursivo en mismo thread sin deadlock.
+durante la invocación de un constructor de `provider.services` llama a otro
+`ensureBuilt()` que vuelve a ejecutar `synchronized(lock)`, el monitor
+incrementa su counter (no se bloquea). Esto permite el DFS recursivo en mismo
+thread sin deadlock.
 
 ### 6.4 Garantía de single construction
 
@@ -692,8 +708,8 @@ T1: ensureBuilt(P):
          double-check: NO / NO / NO
          buildingProviders.add(P)
          try {
-            map = P.build()
-            for (svc, inst) in map: resolvedServices[svc] = inst   ← (i) populates cache
+            for (svc, factory) in P.services:
+                resolvedServices[svc] = factory(this)               ← (i) populates cache
             built.add(P)                                            ← (ii) "LAST" — gate
             if (!P.persistent) nonPersistentBuiltCount++
          } finally {
@@ -720,14 +736,14 @@ lock.
 **Single construction:** un thread que llegue tarde y adquiera el lock encuentra
 `P ∈ built` en el double-check y retorna sin reconstruir. Si el primer thread
 falló, lo que encuentra es `P ∈ failedProviders` y lanza
-`ProviderAlreadyFailedException`. Nunca se invoca `P.build()` dos veces sin
-un `clear()` entre medias.
+`ProviderAlreadyFailedException`. Nunca se invocan los constructores de
+`P.services` dos veces sin un `clear()` entre medias.
 
 ### 6.5 Comportamiento multi-thread real
 
 | Escenario | Outcome |
 |---|---|
-| 100 threads `get(X)` simultáneos, `X` no construido | 1 thread ejecuta `build()`. Los 99 esperan en el monitor. Al despertar ven `X ∈ built` y devuelven la instancia cacheada. |
+| 100 threads `get(X)` simultáneos, `X` no construido | 1 thread invoca los constructores de `services`. Los 99 esperan en el monitor. Al despertar ven `X ∈ built` y devuelven la instancia cacheada. |
 | Thread A `get(X)`, Thread B `init()` mientras `_initialized=false` | A pasa `check(_initialized)` o lanza `IllegalStateException` antes del lock; el lock no participa en este caso. |
 | Thread A `get(X)`, Thread B `shutdown()` durante el build | A toma `resolver.lock` en `ensureBuilt`. B entra a `shutdown()` y adquiere `lifecycleLock` (lock independiente); su `resolver.clear()` intenta tomar `resolver.lock` y **bloquea hasta que A libere**. Cuando A termina su `ensureBuilt`, B entra a `clear()` y drena `serviceIndex` y `resolvedServices`. A continuación, A vuelve a la línea siguiente de `resolver.get()`: re-lee `resolvedServices[X]`. Tres outcomes posibles: (1) si A consiguió cachear el valor antes de que B drenase y A re-lee antes — A retorna OK; (2) si B drenó primero — A re-lee `null` y lanza `ServiceNotAvailableException`; (3) si A entra a `resolver.get()` después de que B haya completado clear — el `serviceIndex.get()` falla con `NoProviderFoundException`. En los casos (2) y (3) el catch+remap del facade ve `_initialized == false` y re-lanza como `IllegalStateException("not initialized")`. **Nunca se reintenta el build dentro del mismo `get()`** — `resolver.get()` es de un solo paso. |
 
@@ -748,12 +764,12 @@ vida del Resolver:
                                     ▼
                                 [BUILDING]
                             ┌───────┴────────┐
-                  build() OK│                │ build() THROWS
+            constructores OK│                │ constructor THROWS
                             ▼                ▼
                           [BUILT]         [FAILED]
                             │                │
                   clear() (no persistent)    │ ProviderAlreadyFailedException
-                  o build() de retry         │ en futuras get()
+                  o re-build de retry        │ en futuras get()
                             │                │
                             ▼                ▼
                        [INDEXED]         [FAILED]   ← terminal hasta clear()
@@ -766,31 +782,31 @@ vida del Resolver:
 |---|---|---|
 | unregistered | INDEXED | `register(provider)` populates `serviceIndex` |
 | INDEXED | BUILDING | `ensureBuilt(provider)` adquiere `lock` y añade a `buildingProviders` |
-| BUILDING | BUILT | `provider.build(this)` retorna sin lanzar; añadido a `built` |
-| BUILDING | FAILED | `provider.build(this)` lanza no-DependencyResolution → añadido a `failedProviders` |
-| BUILDING | INDEXED | `provider.build(this)` lanza `DependencyResolutionException` (por ej. ciclo) → no se marca failed; queda como antes |
+| BUILDING | BUILT | los constructores de `provider.services` retornan sin lanzar; añadido a `built` |
+| BUILDING | FAILED | un constructor de `provider.services` lanza no-DependencyResolution → añadido a `failedProviders` |
+| BUILDING | INDEXED | un constructor de `provider.services` lanza `DependencyResolutionException` (por ej. ciclo) → no se marca failed; queda como antes |
 | BUILT | INDEXED | `clear()` y provider no es persistente |
 | FAILED | INDEXED | `clear()` (resetea fallos) |
 
 ### 7.3 FAILED es terminal (sin clear)
 
 Una vez en `FAILED`, todo `get()` que pase por ese provider lanza
-`ProviderAlreadyFailedException` **sin re-ejecutar `build()`**. Esta política
-es deliberada:
+`ProviderAlreadyFailedException` **sin re-invocar sus constructores de
+`services`**. Esta política es deliberada:
 
-- Un `build()` que falló por config inválida o estado del entorno volverá a
+- Un constructor que falló por config inválida o estado del entorno volverá a
   fallar igual al reintentar — devolver el mismo error de forma rápida es
   mejor diagnóstico.
 - Reintentar silenciosamente puede producir grafos parciales no deterministas
-  si `build()` tiene side effects.
+  si un constructor tiene side effects.
 
 Para forzar reintento: `sdk.shutdown()` → `sdk.init(...)`. `clear()` drena
 `failedProviders`.
 
 ### 7.4 No retry behavior
 
-Ninguna ruta del Resolver invoca `build()` dos veces para el mismo provider
-sin un `clear()` entre medias. Garantizado por:
+Ninguna ruta del Resolver invoca los constructores de `services` dos veces para
+el mismo provider sin un `clear()` entre medias. Garantizado por:
 - `built.contains(provider)` corta antes del lock.
 - `failedProviders.contains(provider)` corta antes del lock.
 - Dentro del lock se rechequea ambos.
@@ -816,11 +832,14 @@ sin un `clear()` entre medias. Garantizado por:
    para `ServiceLoader`.
 2. **Constructor sin argumentos** (no-arg ctor) — `ServiceLoader` lo invoca
    por reflexión.
-3. **`services == claves del map devuelto por build()`** — discrepancia →
-   `ServiceNotAvailableException` cuando `get()` solicita la clave faltante.
+3. **Las claves de `services` SON los servicios publicados** — el
+   emparejamiento clave→constructor es estructural (un único map): cada clave
+   declarada lleva su constructor en la misma entrada, así que no existe un set
+   aparte con el que pueda discrepar. (`ServiceNotAvailableException` queda como
+   guarda defensiva, no como discrepancia alcanzable — ver §8.2.)
 4. **Registro completo** — todas las clases declaradas en `services` deben
    poder resolverse vía `serviceIndex` después de `register()`. Esto se
-   garantiza automáticamente porque `register()` itera `services`.
+   garantiza automáticamente porque `register()` itera `services.keys`.
 
 ### 8.2 Consecuencia de incumplir
 
@@ -828,7 +847,7 @@ sin un `clear()` entre medias. Garantizado por:
 |---|---|
 | Sin `META-INF/services` | El provider no aparece en `ServiceLoader`. Sus servicios → `NoProviderFoundException` en `get()`. **Feature inexistente para el SDK.** |
 | Constructor con args | `ServiceConfigurationError: Provider X could not be instantiated` durante `init()`. |
-| `services` declara `X` pero `build()` no la incluye | `ServiceNotAvailableException("X not published by ProviderClass after build()")` en el `get(X)`. |
+| `services` declara `X` pero su constructor no la publica | Estructuralmente imposible: la clave `X` y su constructor son la **misma** entrada del map, así que `ensureBuilt` siempre puebla `resolvedServices[X]`. `ServiceNotAvailableException` permanece como guarda defensiva (p.ej. una race con `clear()`), no como mismatch alcanzable. |
 
 ### 8.3 Implementación obligatoria (mínima)
 
@@ -836,11 +855,11 @@ Un feature module funcional debe contribuir un `FeatureProvider` con:
 
 - Mínimo 2 servicios publicados (típicamente API + helper o variante con/sin
   cache). Si una feature sólo expone 1 servicio, esa restricción no aplica —
-  pero siga validando con tests que el `services` set es exhaustivo.
-- Dependencias declaradas vía `resolver.get()` dentro de `build()`. **No
-  capture estado del provider en lambdas que sobrevivan a `build()`** — el
-  `resolver` puede haber sido limpiado vía `clear()` cuando se ejecuta el
-  callback.
+  pero siga validando con tests que el map `services` es exhaustivo.
+- Dependencias declaradas vía `resolver.get()` dentro del constructor
+  por-servicio. **No capture estado del provider en lambdas que sobrevivan a la
+  invocación del constructor** — el `resolver` puede haber sido limpiado vía
+  `clear()` cuando se ejecuta el callback.
 - Interacción con otros providers limitada a `resolver.get(OtherApi)`. Cero
   acoplamiento directo a clases internas de otros features.
 - Registro **completo** de servicios (incluir todas las APIs que la
@@ -990,8 +1009,8 @@ Cubre los modos de fallo silencioso real:
 |---|---|
 | `META-INF/services` ausente | `NoProviderFoundException` en `get<PaymentApi>()` |
 | `services` no incluye `RefundApi` | `NoProviderFoundException` en `get<RefundApi>()` |
-| `build()` lanza por config inválida | `ProviderBuildException` con causa real |
-| Dep transitiva (CoreCryptoApi) sin provider en classpath | `NoProviderFoundException` durante el `build()` de Payment |
+| Un constructor de `services` lanza por config inválida | `ProviderBuildException` con causa real |
+| Dep transitiva (CoreCryptoApi) sin provider en classpath | `NoProviderFoundException` durante la construcción de Payment |
 
 ---
 
@@ -1019,7 +1038,7 @@ escape del SDK es bug.
 |---|---|
 | `NoProviderFoundException` | `get(X)` y `serviceIndex` no contiene `X` |
 | `CircularDependencyException` | `ensureBuilt(P)` y `P ∈ buildingProviders` (reentrada same-thread) |
-| `ProviderBuildException` | `provider.build()` lanza una `Throwable` no tipada |
+| `ProviderBuildException` | un constructor de `provider.services` lanza una `Throwable` no tipada |
 | `ProviderAlreadyFailedException` | `ensureBuilt(P)` y `P ∈ failedProviders` |
 | `ServiceCastException` | `castOrThrow(clazz, instance)` y `clazz.cast(instance)` lanza `ClassCastException` |
 | `ServiceNotAvailableException` | Tras `ensureBuilt(provider)`, `resolvedServices[clazz]` sigue null |
@@ -1068,14 +1087,14 @@ testeados** en `di-contracts/src/test/`.
 
 | Situación | Causa real | Excepción | Momento exacto |
 |---|---|---|---|
-| Ciclo entre providers (`A→B→A`) | `B.build()` llama `resolver.get(A)` mientras `A` aún está en `buildingProviders` | `CircularDependencyException(B::class.simpleName)` | Reentrada del lock del mismo thread durante la cascada de `ensureBuilt` |
+| Ciclo entre providers (`A→B→A`) | un constructor de `B.services` llama `resolver.get(A)` mientras `A` aún está en `buildingProviders` | `CircularDependencyException(B::class.simpleName)` | Reentrada del lock del mismo thread durante la cascada de `ensureBuilt` |
 | `StackOverflowError` por ciclo | **Eliminado**. La detección por `buildingProviders` corta antes de que el stack se profundice. | `CircularDependencyException` | Mismo punto que arriba |
 | Race shutdown durante `get()` | T1 está en `resolver.get(X)`, T2 corre `shutdown()` que llama `resolver.clear()` (limpia `serviceIndex` y `resolvedServices` no-persistents) | Según el momento exacto en que T2 drena: T1 ve `NoProviderFoundException` (si `serviceIndex.get(X)` retorna null) o `ServiceNotAvailableException` (si la re-lectura de `resolvedServices[X]` retorna null tras `ensureBuilt`). El facade re-chequea `_initialized`; si es `false`, remapea a `IllegalStateException("not initialized")` con la DRE como `cause` | Entre cualquiera de los dos accesos a `serviceIndex`/`resolvedServices` dentro de `resolver.get()`. Nunca dentro del `synchronized(lock)` (que serializa contra `clear()`) |
-| Reuso tras FAILED | `build()` lanzó previamente. Nuevo `get(X)` para `X` perteneciente a ese provider | `ProviderAlreadyFailedException(provider::class.simpleName)` | Pre-check fuera del lock o re-check dentro |
+| Reuso tras FAILED | un constructor de `services` lanzó previamente. Nuevo `get(X)` para `X` perteneciente a ese provider | `ProviderAlreadyFailedException(provider::class.simpleName)` | Pre-check fuera del lock o re-check dentro |
 | Registro parcial (provider sin META-INF) | `META-INF/services/...FeatureProvider` no incluye el FQN del provider | El provider no se carga. Su `services` no aparecen en `serviceIndex` | `NoProviderFoundException` en el primer `get()` que solicite uno de sus servicios |
-| `services` sin coincidencia con map de `build()` | `services = { A, B }` pero `build()` retorna sólo `{ A: ... }` | `ServiceNotAvailableException(B, ProviderClass)` | En `get(B)`, tras `ensureBuilt` exitoso, al re-leer `resolvedServices[B]` y encontrar null |
-| Tipo incompatible publicado | `services` declara `Foo::class.java` pero `build()` retorna un objeto que no implementa `Foo` | `ServiceCastException("Foo", ClassCastException)` | En el `castOrThrow` al final de `get()` |
-| `build()` lanza `IllegalArgumentException` | Config inválida pasada al constructor del servicio | `ProviderBuildException(provider, cause = IllegalArgumentException)`. Provider marcado FAILED. | En el `try` del `ensureBuilt`, capturado por el `catch (t: Throwable)` |
+| `ServiceNotAvailableException` como guarda defensiva | Estructuralmente ya no hay mismatch: clave y constructor son la misma entrada del map `services`, así que un `ensureBuilt` exitoso siempre puebla `resolvedServices[B]`. La guarda salta sólo si `resolvedServices[B]` es null tras `ensureBuilt` por una causa externa (p.ej. una race con `clear()`) | `ServiceNotAvailableException(B, ProviderClass)` | En `get(B)`, tras `ensureBuilt`, al re-leer `resolvedServices[B]` y encontrar null |
+| Tipo incompatible publicado | `services` declara la clave `Foo::class.java` pero su constructor devuelve un objeto que no implementa `Foo` | `ServiceCastException("Foo", ClassCastException)` | En el `castOrThrow` al final de `get()` |
+| Un constructor de `services` lanza `IllegalArgumentException` | Config inválida pasada al constructor del servicio | `ProviderBuildException(provider, cause = IllegalArgumentException)`. Provider marcado FAILED. | En el `try` del `ensureBuilt`, capturado por el `catch (t: Throwable)` |
 
 ---
 
@@ -1106,11 +1125,11 @@ fun clear() {
     synchronized(lock) {
         val persistent = persistentByClass.values
         // toKeep: services de providers persistents que YA estaban resueltos
-        // (mapNotNull descarta los que están registrados pero nunca llegaron
-        // a build() — sus services no aparecen en resolvedServices).
+        // (mapNotNull descarta las claves registradas pero cuyo constructor
+        // nunca corrió — no aparecen en resolvedServices).
         val toKeep = persistent
             .filter { it in built }
-            .flatMap { p -> p.services.mapNotNull { svc ->
+            .flatMap { p -> p.services.keys.mapNotNull { svc ->
                 resolvedServices[svc]?.let { svc to it }
             } }
             .toMap()
@@ -1118,7 +1137,7 @@ fun clear() {
         serviceIndex.clear()                          // reset del índice
         for (p in persistent) {
             if (p in built) {
-                for (svc in p.services) serviceIndex[svc] = p
+                for (svc in p.services.keys) serviceIndex[svc] = p
             }
         }
 
@@ -1183,7 +1202,7 @@ Resolver es 100% Kotlin estándar (`HashMap`, `ConcurrentHashMap`,
 ### 13.2 Implementación interna del feature
 
 Cada `feature-X-impl` puede usar Dagger internamente para construir su
-servicio dentro de `build()`:
+servicio dentro del constructor por-servicio de `services`:
 
 ```kotlin
 override val services = mapOf(
@@ -1249,8 +1268,8 @@ ProGuard/R8 si las keep rules del módulo `:sdk:di-contracts` están aplicadas
 - **Sin override post-init.** No hay forma de reemplazar `serviceIndex[X] = ProviderA`
   por `ProviderB` sin un ciclo `shutdown()` + nuevo classpath + `init()`.
 - **Constructor sin args es obligatorio.** Si un feature requiere
-  configuración, el patrón es: el provider se construye sin args; en `build()`
-  obtiene la config vía `resolver.get(SdkConfig::class.java)`.
+  configuración, el patrón es: el provider se construye sin args; el constructor
+  por-servicio obtiene la config vía `resolver.get(SdkConfig::class.java)`.
 
 ### 14.4 No hot reload — implicación
 
@@ -1286,11 +1305,14 @@ Cubierto en benchmark/instrumented (`StressTortureTest`):
 - **Que un feature externo tenga el `META-INF/services` correcto.** Requiere
   un test de integración a nivel del `:sdk:integration` que arranque el SDK y
   consulte cada API esperada.
-- **Que un `build()` sea idempotente o sin side effects.** El Resolver no
-  inspecciona los efectos de `build()`; sólo invoca y captura excepciones.
-- **Que las APIs declaradas en `services` cubran todas las que `build()`
-  publica.** Discrepancia → `ServiceNotAvailableException` en el primer
-  `get()` que la solicite.
+- **Que un constructor de `services` sea idempotente o sin side effects.** El
+  Resolver no inspecciona los efectos del constructor; sólo lo invoca y captura
+  excepciones.
+- *(Ya no aplica)* el antiguo riesgo de que `services` (set de claves) no
+  cubriera lo que `build()` publicaba es **estructuralmente imposible**: clave y
+  constructor son la misma entrada del map, así que cada clave declarada tiene
+  siempre su constructor. `ServiceNotAvailableException` queda como guarda
+  defensiva, no como discrepancia alcanzable.
 
 ### 15.3 Dependencia runtime contract
 
@@ -1313,8 +1335,8 @@ El test que demuestra el contrato runtime es:
 }
 ```
 
-Si pasa: el classpath está correcto, los providers cargan, sus
-`build()` no lanzan, sus `services` cubren las APIs. Si falla: la causa es la
+Si pasa: el classpath está correcto, los providers cargan, los constructores de
+sus `services` no lanzan, y sus claves cubren las APIs. Si falla: la causa es la
 excepción tipada que recibe el test — diagnóstico inmediato.
 
 ---
@@ -1328,13 +1350,15 @@ es un malentendido del contrato.
 
 No hay representación explícita del grafo de dependencias accesible al
 consumidor (no hay `resolver.dependenciesOf(X)`, no hay export DOT). El grafo
-es **implícito** en las llamadas a `resolver.get()` durante `build()`.
+es **implícito** en las llamadas a `resolver.get()` dentro de los constructores
+de `services`.
 
 ### 16.2 Compile-time safety completa
 
-El sistema es runtime-DI. Faltas en el classpath, mismatch entre `services` y
-`build()`, ciclos: todo se detecta al ejecutar. Mitigación: tests de
-integración en CI.
+El sistema es runtime-DI. Faltas en el classpath, deps de un servicio sin
+provider, ciclos: todo se detecta al ejecutar. (El mismatch `services` vs lo
+publicado ya no existe: el emparejamiento clave→constructor es estructural.)
+Mitigación: tests de integración en CI.
 
 ### 16.3 Deterministic global build
 
@@ -1382,7 +1406,7 @@ Jetpack Benchmark 1.4.0).
 |---|---|
 | `get(Analytics)` (sin deps) | ~1.7 µs (build directo) |
 | `get(Sync)` (cascada Sync→Auth+Stor→Enc→Core) | ~6.8 µs |
-| `get(NetworkClient)` del trace ejemplo (cadena Net→Sec→Core) | ~5-8 µs (depende de coste de cada `build()`) |
+| `get(NetworkClient)` del trace ejemplo (cadena Net→Sec→Core) | ~5-8 µs (depende del coste de cada constructor de `services`) |
 
 ### 17.3 Warm get cost
 
@@ -1397,17 +1421,17 @@ Jetpack Benchmark 1.4.0).
 
 | Profundidad | Overhead vs build directo |
 |---|---|
-| 1 (no deps) | 0 (igual al `build()` puro) |
+| 1 (no deps) | 0 (igual a invocar el constructor del servicio directamente) |
 | 5-10 (cascada típica) | ~2-3 µs total para todo el cascade (synchronized reentrante + check sets) |
 | 100+ (no medido en producción) | Linear; no hay degradación cuadrática |
 
 ### 17.5 Stack depth risk
 
 `Resolver.ensureBuilt` es **recursivo** por diseño: cada `resolver.get()`
-anidado dentro de un `build()` añade frames al stack del thread llamante
-(varios por nivel: `get`, `ensureBuilt`, `synchronized`, `build`). Una cadena
-de profundidad N consume del orden de N×k frames JVM, donde k es el factor
-constante de la implementación.
+anidado dentro de un constructor de `services` añade frames al stack del thread
+llamante (varios por nivel: `get`, `ensureBuilt`, `synchronized`, el constructor
+del servicio). Una cadena de profundidad N consume del orden de N×k frames JVM,
+donde k es el factor constante de la implementación.
 
 En grafos realistas de SDK (típicamente ≤10 niveles), el riesgo es nulo — el
 stack JVM de Android admite varios miles de frames antes de
@@ -1437,27 +1461,29 @@ ordenamiento `built.add(provider)` LAST garantizan single construction.
 
 ### 18.2 Provider built una vez
 
-Para un provider P entre dos `init()` consecutivos, `P.build()` se invoca
-**exactamente una vez** (cero veces si nadie pide sus servicios). Si `build()`
-lanza, P se marca FAILED y futuras `get()` lanzan
-`ProviderAlreadyFailedException` sin reinvocar `build()`.
+Para un provider P entre dos `init()` consecutivos, los constructores de
+`P.services` se invocan **exactamente una vez** (cero veces si nadie pide sus
+servicios). Si un constructor lanza, P se marca FAILED y futuras `get()` lanzan
+`ProviderAlreadyFailedException` sin reinvocar esos constructores.
 
 ### 18.3 FAILED es terminal (sin clear)
 
-Una vez `provider ∈ failedProviders`, ninguna `get()` reinvoca su `build()`.
-Sólo `clear()` (vía `shutdown()`) lo saca de ese set.
+Una vez `provider ∈ failedProviders`, ninguna `get()` reinvoca los constructores
+de su `services`. Sólo `clear()` (vía `shutdown()`) lo saca de ese set.
 
 ### 18.4 DFS precedence local guarantee
 
-Cuando `build(X)` llama a `resolver.get(Y)`, la resolución de `Y` (incluida
-toda su cascada) **completa antes** de que el `build(X)` original avance. Eso
-garantiza que `X` puede asumir que `Y` está totalmente disponible al usarlo.
+Cuando el constructor de un servicio `X` llama a `resolver.get(Y)`, la
+resolución de `Y` (incluida toda su cascada) **completa antes** de que ese
+constructor avance. Eso garantiza que `X` puede asumir que `Y` está totalmente
+disponible al usarlo.
 
 ### 18.5 `resolvedServices` source of truth
 
-La instancia que el caller recibe siempre proviene de `resolvedServices`, no
-del map devuelto por `build()`. Eso permite que `build()` retorne objetos
-nuevos, pero el Resolver garantiza unicidad pasando siempre por la cache.
+La instancia que el caller recibe siempre proviene de `resolvedServices`, no del
+valor que devuelve un constructor de `services`. Eso permite que un constructor
+fabrique objetos nuevos, pero el Resolver garantiza unicidad pasando siempre por
+la cache.
 
 ### 18.6 Ausencia de provider = ausencia de feature
 

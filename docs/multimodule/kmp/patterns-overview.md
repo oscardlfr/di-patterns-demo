@@ -42,7 +42,7 @@ object MultiModuleSdkN : MultiModuleSdkApi {
     private var _logger: SdkLogger = buildLogger()
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = _tracker?.count ?: 0
+    override val builtFeatureCount: Int get() = _tracker?.count ?: 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkN already initialized." }
@@ -163,7 +163,7 @@ object MultiModuleSdkO : MultiModuleSdkApi {
     private var _logger: SdkLogger = buildLogger()
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = if (_initialized) 5 else 0
+    override val builtFeatureCount: Int get() = if (_initialized) 5 else 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkO already initialized." }
@@ -254,7 +254,7 @@ object MultiModuleSdkO2 : MultiModuleSdkApi {
     private var _tracker: LazyCreationTracker.Instance? = null
     private var _logger: SdkLogger = buildLogger()
 
-    override val builtProvisionCount: Int get() = _tracker?.count ?: 0
+    override val builtFeatureCount: Int get() = _tracker?.count ?: 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkO2 already initialized." }
@@ -297,7 +297,7 @@ object MultiModuleSdkO2 : MultiModuleSdkApi {
 | Init Cold | 603 ns | 1,127 ns |
 | Lazy noDeps | 2,098 ns | 238 ns (**8.8x**) |
 | Re-Init | 36,000 ns | 2,305 ns (**15.6x**) |
-| builtProvisionCount | Siempre 5 despues de init | Incrementa con cada acceso |
+| builtFeatureCount | Siempre 5 despues de init | Incrementa con cada acceso |
 
 ### Ventajas
 
@@ -356,7 +356,7 @@ object MultiModuleSdkP : MultiModuleSdkApi {
     private var _logger: SdkLogger = buildLogger()
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = if (_initialized) 5 else 0
+    override val builtFeatureCount: Int get() = if (_initialized) 5 else 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkP already initialized." }
@@ -454,7 +454,7 @@ object MultiModuleSdkP2 : MultiModuleSdkApi {
     private var _tracker: LazyCreationTracker.Instance? = null
     private var _logger: SdkLogger = buildLogger()
 
-    override val builtProvisionCount: Int get() = _tracker?.count ?: 0
+    override val builtFeatureCount: Int get() = _tracker?.count ?: 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkP2 already initialized." }
@@ -483,7 +483,7 @@ object MultiModuleSdkP2 : MultiModuleSdkApi {
 
 | Aspecto | P (eager) | P2 (lazy) |
 |---------|----------|-----------|
-| builtProvisionCount | Siempre 5 | Incrementa con cada acceso |
+| builtFeatureCount | Siempre 5 | Incrementa con cada acceso |
 | Init Cold | 1,064 ns | 1,416 ns |
 | Lazy noDeps | 1,941 ns | 284 ns (**6.8x**) |
 | Re-Init | 28,000 ns | 2,929 ns (**9.6x**) |
@@ -492,7 +492,7 @@ object MultiModuleSdkP2 : MultiModuleSdkApi {
 
 - **Re-init 9.6x mas rapido que P.** 2,929 ns vs 28,000 ns.
 - **Full KMP.** Mismo soporte multiplatform que P.
-- **Observabilidad real.** `builtProvisionCount` refleja singletons realmente creados.
+- **Observabilidad real.** `builtFeatureCount` refleja singletons realmente creados.
 - **Same component API.** El consumidor no nota la diferencia.
 
 ### Desventajas

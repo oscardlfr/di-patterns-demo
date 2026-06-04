@@ -100,8 +100,8 @@ El consumidor nunca importa ningun modulo impl.
 | Dagger E2 (multi) | 1 | API minima: init() + get<T>() |
 | Dagger G (multi) | 1 | Factory functions, Components `internal` |
 | Dagger H (multi) | 1 | FeatureProviders + DFS resolver |
-| **Pattern I** (multi) | 1 | PureFeatureProviders + DFS resolver. Zero DI framework |
-| **Pattern J** (multi) | 1 | KIFeatureProviders + DFS resolver. kotlin-inject |
+| **Pattern I** (multi) | 1 | `FeatureProvider` (Flavor.PURE) + DFS resolver. Zero DI framework |
+| **Pattern J** (multi) | 1 | `FeatureProvider` (Flavor.KI) + DFS resolver. kotlin-inject |
 | **Pattern K** (multi) | 1 | FeatureProviders via AndroidManifest metadata. Firebase-style |
 | Koin | 2 | Descubrimiento runtime |
 | Hybrid | 2 (SDK) / 1 (app) | SDK Koin + bridge Dagger |
@@ -147,14 +147,16 @@ entre ciclos init/shutdown).
 
 ---
 
-## Provision Interfaces: Aislamiento a Nivel Gradle
+## Contratos Compartidos: Aislamiento a Nivel Gradle
 
-Las variantes multi-modulo (D, E2, G, H, I, J, K, L, M, N, O, P) usan **provision interfaces** para
-aislamiento a nivel Gradle:
+Las variantes multi-modulo (D, E2, G, H, I, J, K, L, M, N, O, P) publican sus servicios a
+traves de **interfaces `*Api` declaradas en `di-contracts`** para aislamiento a nivel Gradle.
+En H/I/J/K cada provider expone esas interfaces como un `services: Map<Class<*>, (Resolver) -> Any>`;
+los patrones Dagger mas antiguos (D, G) las exponian historicamente como provision interfaces:
 
 ```
 feature-auth-impl
-  +-- depends on: di-contracts     (EncProvisions, CoreProvisions)
+  +-- depends on: di-contracts     (AuthApi, EncApi, SdkLogger)
   +-- NOT on: feature-enc-impl     <- nunca ve DaggerEncComponent
 ```
 
@@ -164,11 +166,11 @@ NO de otros feature-impl. Solo los modulos de wiring importan las implementacion
 | Patron | Que importa el wiring |
 |--------|----------------------|
 | D | `DaggerXxxComponent` directamente |
-| E2 | `DaggerXxxComponent` via `AutoProvisionEntry` lambdas |
+| E2 | `DaggerXxxComponent` via `AutoServiceEntry` lambdas |
 | G | `buildXxxProvisions()` factory functions (Component `internal`) |
-| H | Nada -- `FeatureProvider` descubierto via ServiceLoader |
-| I | Nada -- `PureFeatureProvider` descubierto via ServiceLoader |
-| J | Nada -- `KIFeatureProvider` descubierto via ServiceLoader |
+| H | Nada -- `FeatureProvider` (Flavor.DAGGER) descubierto via ServiceLoader |
+| I | Nada -- `FeatureProvider` (Flavor.PURE) descubierto via ServiceLoader |
+| J | Nada -- `FeatureProvider` (Flavor.KI) descubierto via ServiceLoader |
 | K | Nada -- `FeatureProvider` descubierto via AndroidManifest `<meta-data>` |
 
 H, I, J y K tienen wiring inmutable end-to-end: el modulo de wiring no importa ninguna

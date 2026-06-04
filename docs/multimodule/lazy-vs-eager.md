@@ -21,7 +21,7 @@ en cada escenario.
 | **Accessors** | `val encryption: EncryptionApi` | `val encryption: Lazy<EncryptionApi>` |
 | **Init** | `createGraphFactory<Factory>().create(...)` | Identico |
 | **Resolucion** | `graph.encryption` (acceso directo) | `graph.encryption.value` (materializa) |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_graph = null` | `LazyCreationTracker.deactivate()` + `_graph = null` |
 
 Metro genera `Lazy<T>` wrappers que envuelven el provider. El primer `.value`
@@ -36,7 +36,7 @@ cacheado directamente.
 | **Accessors** | `abstract val encryption: EncryptionApi` | Identico (pero `@SingleIn` scope) |
 | **Init** | `SdkComponent::class.create(...)` | Identico |
 | **Resolucion** | `component.encryption` | `component.encryption` (lazy via scope) |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_component = null` | `LazyCreationTracker.deactivate()` + `_component = null` |
 
 kotlin-inject-anvil con `@SingleIn` genera providers que internamente usan
@@ -51,7 +51,7 @@ kotlin-inject-anvil con `@SingleIn` genera providers que internamente usan
 | **Accessors** | `fun encryption(): EncryptionApi` | `fun encryption(): dagger.Lazy<EncryptionApi>` |
 | **Init** | `DaggerSdkComponent.factory().create(...)` | Identico |
 | **Resolucion** | `component.encryption()` | `component.encryption().get()` |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_component = null` | `LazyCreationTracker.deactivate()` + `_component = null` |
 
 Dagger genera `dagger.Lazy<T>` que funciona como `DoubleCheck`: thread-safe,
@@ -256,7 +256,7 @@ Para Re-Init, post-refactor los eager empatan o superan a los lazy:
 | P2 (KI-anvil Lazy) | 2,951 | Idem |
 | D (hardcoded when) | 2,540 | Logger singleton + field clear |
 | G (factory fns) | 2,275 | Idem |
-| E2 (Registry DFS) | 15,816 | Auto-Init Registry preserva catalog, recrea provisions |
+| E2 (Registry DFS) | 15,816 | Auto-Init Registry preserva catalog, recrea features |
 | N (sweet-spi+Koin) | 178,294 | Logger singleton evita reconstruir Koin container completo (-76% vs pre-refactor) |
 | H (Resolver+ServiceLoader) | 185,812 | Re-discovery de providers via ServiceLoader |
 

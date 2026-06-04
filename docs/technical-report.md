@@ -67,11 +67,11 @@ Los 17 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, H2,
 | Patron | Modulo Gradle | Framework | Mecanismo | Lineas wiring |
 |--------|---------------|-----------|-----------|---------------|
 | D -- Component Dependencies | `sdk/sdk-wiring` | Dagger 2 | Metodos ensure*() manuales con orden de dependencia hardcodeado. Importa DaggerXxxComponent | 149 |
-| E2 -- Auto-Init Registry | `sdk/wiring-e2` | Dagger 2 | AutoProvisionRegistry cataloga entries en init, DFS construye bajo demanda en get<T>() | 66 + 129 entries |
-| G -- Factory Functions | `sdk/wiring-g` | Dagger 2 | Cada feature expone buildXxxProvisions(); DaggerXxxComponent queda interno al modulo | 107 |
+| E2 -- Auto-Init Registry | `sdk/wiring-e2` | Dagger 2 | AutoServiceRegistry cataloga entries en init, DFS construye bajo demanda en get<T>() | 66 + 129 entries |
+| G -- Factory Functions | `sdk/wiring-g` | Dagger 2 | Cada feature expone factories publicas (buildEncBundle()/buildXxxService()); DaggerXxxComponent queda interno al modulo | 107 |
 | H -- Auto-Discovery + Dagger | `sdk/wiring-h` | Dagger 2 | ServiceLoader descubre FeatureProvider, Resolver construye via DFS | 51 |
 | H2 -- Auto-Discovery + Dagger (lazy-factory) | `sdk/wiring-h2` | Dagger 2 | = H: el **mismo** map `services` (constructor por-servicio); solo cambia el modo del Resolver (`lazyServices`): despacha cada constructor en su propio `get()` sin memoizar. La identidad del singleton la posee el `@Scope` del framework / un `SharedComponent` a nivel de provider | ~55 |
-| I -- Pure Resolver | `sdk/wiring-i` | Ninguno | ServiceLoader descubre PureFeatureProvider, Resolver construye via DFS. Zero codegen, zero framework | 54 |
+| I -- Pure Resolver | `sdk/wiring-i` | Ninguno | ServiceLoader descubre FeatureProvider (filtrado por `Flavor.PURE`), Resolver construye via DFS. Zero codegen, zero framework | 54 |
 | K -- AndroidManifest Discovery | `sdk/wiring-k` | Dagger 2 | AndroidManifest `<meta-data>` descubre FeatureProvider via PackageManager, Resolver construye via DFS | 50 |
 | Q -- Hilt-style Dagger eager | `sdk/wiring-q` | Dagger 2 | @Component monolitico con @InstallIn modules por feature. Lista `modules=[...]` manual + facade con `when (clazz)` manual por API | ~60 |
 | Q2 -- Hilt-style Dagger Lazy | `sdk/wiring-q2` | Dagger 2 | = Q con `dagger.Lazy<T>` wrappers -- singletons lazy. Misma lista `modules=[...]` + mismo `when` manual | ~55 |
@@ -90,7 +90,7 @@ Los 17 patrones se organizan en 3 categorias: **Android-only** (D, E2, G, H, H2,
 
 | Patron | Modulo Gradle | Framework | Mecanismo | Lineas wiring |
 |--------|---------------|-----------|-----------|---------------|
-| J -- kotlin-inject | `sdk/wiring-j` | kotlin-inject | ServiceLoader descubre KIFeatureProvider, kotlin-inject Components internos (KSP, genera Kotlin) | 55 |
+| J -- kotlin-inject | `sdk/wiring-j` | kotlin-inject | ServiceLoader descubre FeatureProvider (filtrado por `Flavor.KI`), kotlin-inject Components internos (KSP, genera Kotlin) | 55 |
 | L -- Koin + ServiceLoader | `sdk/wiring-l` | Koin | ServiceLoader descubre KoinModuleProvider, Koin resuelve el grafo | ~60 |
 | M -- Koin Manual Wiring | `sdk/wiring-m` | Koin | Koin modules listados manualmente en el wiring (sin ServiceLoader) | ~55 |
 
@@ -216,9 +216,9 @@ de la tabla 3.1, reordenados por metrica.
 | 9 | E2 | 7,739 | Cataloga entries en HashMaps (no construye nada) |
 | 10 | N | 103,521 | sweet-spi discovery + Koin registration |
 | 11 | H2 | 105,823 | ServiceLoader + FeatureProvider + Dagger (lazy-factory) |
-| 12 | I | 128,430 | ServiceLoader + PureFeatureProvider |
+| 12 | I | 128,430 | ServiceLoader + FeatureProvider (Flavor.PURE) |
 | 13 | H | 133,282 | ServiceLoader + FeatureProvider + Dagger |
-| 14 | J | 141,339 | ServiceLoader + KIFeatureProvider |
+| 14 | J | 141,339 | ServiceLoader + FeatureProvider (Flavor.KI) |
 | 15 | L | 197,385 | ServiceLoader + Koin eager |
 | 16 | M | 209,002 | ServiceLoader + Koin lazy loadModules |
 | 17 | K | 225,764 | PackageManager.getServiceInfo() IPC |
@@ -336,7 +336,7 @@ G = 85us/s, H = 263us/s, N = 6.0ms/s.
 | 16 | L | 30,984 |
 | 17 | M | 49,731 |
 
-**Analisis:** la cascada Sync es el escenario mas exigente: construir 4 provisions en
+**Analisis:** la cascada Sync es el escenario mas exigente: construir 4 servicios en
 cadena de 4 niveles. Los compile-time eager (Q/O) dominan por debajo de 500 ns
 porque el compilador resuelve el orden estaticamente. Lazy compile-time (Q2/O2/P/P2)
 y D/G (when-block) quedan por debajo de 1,400 ns. I/E2/J/K/H2/H pagan el costo del DFS
@@ -405,25 +405,25 @@ Esto representa ~0.05% de un arranque tipico de app Android (~2,000,000,000 ns).
 
 ## 4. Comportamiento de Memoria
 
-### 4.1 Conteo de provisions construidas por etapa
+### 4.1 Conteo de features construidos por etapa
 
-Esta tabla verifica la pereza (laziness) del grafo de dependencias: cuantas provisions
-se han instanciado en cada momento. Las columnas muestran los 7 patrones Android-only
-originales; H2/L/M/N/O/O2/P/P2/Q/Q2 siguen analogos comportamientos de lazy -- detalle en
-la nota bajo la tabla. H2 es el mas perezoso de la familia Resolver: corre con
+Esta tabla verifica la pereza (laziness) del grafo de dependencias: cuantos features
+(contribuciones) se han instanciado en cada momento. Las columnas muestran los 7 patrones
+Android-only originales; H2/L/M/N/O/O2/P/P2/Q/Q2 siguen analogos comportamientos de lazy --
+detalle en la nota bajo la tabla. H2 es el mas perezoso de la familia Resolver: corre con
 `lazyServices = true`, asi que difiere cada servicio individual hasta su primer `get()`
-(no solo cada provision).
+(no solo cada feature completo).
 
 | Etapa | D | E2 | G | H | I | J | K |
 |-------|---|----|----|---|---|---|---|
-| afterInit | 1 | 0 | 1 | 0 | 0 | 0 | 0 |
-| afterEnc | 2 | 2 | 2 | 3 | 2 | 2 | 3 |
-| afterAna | 2 | 2 | 2 | 3 | 2 | 2 | 3 |
-| afterSync | 5 | 5 | 5 | 6 | 6 | 6 | 6 |
-| fullGraph | 6 | 6 | 6 | 7 | 7 | 7 | 7 |
+| afterInit | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| afterEnc | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| afterAna | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
+| afterSync | 4 | 5 | 4 | 5 | 5 | 5 | 5 |
+| fullGraph | 5 | 6 | 5 | 6 | 6 | 6 | 6 |
 
 **Para los 9 patrones KMP / Hilt-style / Koin, el comportamiento lazy es el siguiente**
-(medido via `builtProvisionCount` o trackers dedicados):
+(medido via `builtFeatureCount` o trackers dedicados):
 
 | Patron | afterInit | Nota |
 |--------|----------:|------|
@@ -441,16 +441,16 @@ la nota bajo la tabla. H2 es el mas perezoso de la familia Resolver: corre con
 
 ### 4.2 Analisis de laziness
 
-- **D y G** construyen CoreProvisions en init (afterInit = 1); el resto es lazy.
-- **E2** no construye nada en init (afterInit = 0); solo cataloga entries en HashMaps. Es el patron mas perezoso en la fase de inicializacion.
-- **H, I, J y K** construyen ObservabilityProvisions como provision adicional (fullGraph = 7 vs 6), porque el logger se descubre via ServiceLoader (H, I, J) o AndroidManifest (K) como un provider mas en vez de inyectarse como parametro directo. K tiene comportamiento de memoria identico a H porque reutiliza los mismos FeatureProvider y el mismo Resolver.
+- **D y G** no construyen nada contable en init (afterInit = 0): Observability vive como un campo `_logger` aparte que NUNCA se cuenta, y el resto de features son lazy. Su `builtFeatureCount` solo suma los 5 features de negocio (`_enc + _auth + _storage + _analytics + _sync`), de ahi fullGraph = 5.
+- **E2** no construye nada en init (afterInit = 0); solo cataloga entries en HashMaps. Es el patron mas perezoso en la fase de inicializacion. Su entry de Observability esta marcado `persistent = true` y queda excluido del conteo; los 6 contados son Core + Enc + Auth + Stor + Ana + Syn (fullGraph = 6).
+- **H, I, J y K** llegan a fullGraph = 6 (vs 5 en D/G) no por Observability — su provider es `persistent = true` y nunca se cuenta — sino porque el `SyntheticFeatureProvider` (que envuelve Context + SdkConfig) es no-persistente y se contabiliza al construirse cuando el StorageProvider pide Context/SdkConfig. K tiene comportamiento de memoria identico a H porque reutiliza los mismos FeatureProvider y el mismo Resolver.
 - **O, P, Q (eager) NO son lazy**: todos los singletons se materializan en init. afterInit = 5.
 - **O2, P2, Q2, E2, L, M, N son lazy**: afterInit = 0, construccion on-demand en primer get().
 - **Todos los patrones con soporte lazy son genuinamente lazy:** pedir EncryptionApi no construye Analytics. Pedir Analytics no construye Auth. Solo se construyen las dependencias estrictamente necesarias para satisfacer la solicitud.
 
-### 4.3 Comportamiento afterEnc: H y K vs resto
+### 4.3 Comportamiento afterEnc: uniforme tras hacer Observability persistente
 
-H y K muestran 3 provisions tras pedir Encryption (vs 2 en los demas patrones). Esto se debe a que ambos construyen ObservabilityProvisions como dependencia del EncProvider via el Resolver, mientras que D y G inyectan el logger como parametro directo sin crear una provision separada. K exhibe el mismo comportamiento que H porque reutiliza exactamente los mismos FeatureProvider.
+Tras pedir Encryption todos los patrones muestran afterEnc = 1: solo se cuenta el feature Enc. La antigua divergencia (H/K reportaban un feature extra por construir Observability como contribucion del EncProvider) desaparecio al marcar el provider/entry de Observability como `persistent = true`: el logger ya no entra en `builtFeatureCount` en ningun patron, asi que H/K dejan de distinguirse del resto en esta etapa. K sigue exhibiendo el mismo comportamiento de memoria que H porque reutiliza exactamente los mismos FeatureProvider.
 
 ---
 
@@ -615,48 +615,49 @@ resolve). Esto es relevante en proyectos con 20+ modulos donde el tiempo de KSP 
 
 ### 7.1 Wiring Module -- Pattern D (149 lineas)
 
-El modulo de wiring importa todos los DaggerXxxComponent y orquesta manualmente el orden de construccion:
+El modulo de wiring importa las factories publicas de cada feature (`buildEncBundle`, `buildAuthService`, …) — encapsulando los DaggerXxxComponent dentro de cada modulo — y orquesta manualmente el orden de construccion:
 
 ```kotlin
 object MultiModuleSdk : MultiModuleSdkApi {
 
     private val lock = Any()
     private var _logger: SdkLogger = buildLogger()  // singleton lazy, process-scoped
-    @Volatile private var _core: CoreProvisions? = null
-    @Volatile private var _enc: EncProvisions? = null
-    @Volatile private var _auth: AuthProvisions? = null
-    // ... @Volatile campos nullable por cada feature
+    @Volatile private var _enc: EncBundle? = null
+    @Volatile private var _auth: AuthApi? = null
+    // ... @Volatile campos nullable por cada feature (tipados como su API/handle)
+
+    // Context + SdkConfig en un Map opaco (evita StaticFieldLeak), poblado en init().
+    @Volatile private var _infra: Map<Class<*>, Any> = emptyMap()
 
     override fun init(context: Context, config: SdkConfig) {
-        _core = DaggerCoreComponent.builder()
-            .config(config)
-            .build()
+        _infra = mapOf(
+            Context::class.java to context.applicationContext,
+            SdkConfig::class.java to config,
+        )
         _initialized = true
     }
 
     override fun <T : Any> get(clazz: Class<T>): T {
-        val core = _core!!
         val result: Any = when (clazz) {
-            EncryptionApi::class.java -> ensureEnc(core).encryption()
-            AuthApi::class.java     -> ensureAuth(core).auth()
-            StorageApi::class.java  -> ensureStor(core).storage()
-            AnalyticsApi::class.java -> ensureAna(core).analytics()
-            SyncApi::class.java     -> ensureSyn(core).sync()
+            EncryptionApi::class.java -> ensureEnc().encryption()
+            HashApi::class.java     -> ensureEnc().hash()
+            AuthApi::class.java     -> ensureAuth()
+            StorageApi::class.java  -> ensureStor()
+            AnalyticsApi::class.java -> ensureAna()
+            SyncApi::class.java     -> ensureSyn()
             SdkLogger::class.java   -> _logger
-            else -> error("Service ${clazz.simpleName} not available.")
+            else -> _infra[clazz] ?: error("Service ${clazz.simpleName} not available.")
         }
         return checkNotNull(clazz.cast(result))
     }
 
     // @Volatile + synchronized(lock) para thread-safety
-    private fun ensureAuth(core: CoreProvisions): AuthProvisions {
+    private fun ensureAuth(): AuthApi {
         _auth?.let { return it }
         synchronized(lock) {
             _auth?.let { return it }
-            val enc = ensureEnc(core)  // dependencia explicita
-            return DaggerAuthComponent.builder()
-                .core(core).logger(_logger).enc(enc)
-                .build().also { _auth = it }
+            val enc = ensureEnc()  // dependencia explicita
+            return buildAuthService(enc.encryption(), _logger).also { _auth = it }
         }
     }
 }
@@ -711,7 +712,7 @@ object MultiModuleSdkK : MultiModuleSdkApi {
         _initialized = true
     }
 
-    private fun discoverProviders(context: Context): List<FeatureProvider<*>> {
+    private fun discoverProviders(context: Context): List<FeatureProvider> {
         val component = ComponentName(context, ComponentDiscoveryService::class.java)
         val serviceInfo = context.packageManager.getServiceInfo(
             component,
@@ -722,7 +723,7 @@ object MultiModuleSdkK : MultiModuleSdkApi {
             .filter { it.startsWith("com.grinwich.sdk.providers:") }
             .map { key ->
                 val className = key.removePrefix("com.grinwich.sdk.providers:")
-                Class.forName(className).getDeclaredConstructor().newInstance() as FeatureProvider<*>
+                Class.forName(className).getDeclaredConstructor().newInstance() as FeatureProvider
             }
     }
 
@@ -739,7 +740,7 @@ object MultiModuleSdkK : MultiModuleSdkApi {
 
 ### 7.4 Wiring Module -- Pattern I (54 lineas)
 
-Identico a H pero descubre PureFeatureProvider (sin Dagger, sin ningun framework):
+Identico a H pero descubre el mismo `FeatureProvider` filtrando por `Flavor.PURE` (sin Dagger, sin ningun framework):
 
 ```kotlin
 object MultiModuleSdkI : MultiModuleSdkApi {
@@ -748,9 +749,10 @@ object MultiModuleSdkI : MultiModuleSdkApi {
 
     override fun init(context: Context, config: SdkConfig) {
         resolver.init(config)
-        ServiceLoader.load(PureFeatureProvider::class.java).forEach { provider ->
-            resolver.register(provider)
-        }
+        // I filtra por PURE: solo consume providers sin framework DI.
+        ServiceLoader.load(FeatureProvider::class.java)
+            .filter { it.flavor == Flavor.PURE }
+            .forEach { provider -> resolver.register(provider) }
         _initialized = true
     }
 
@@ -760,44 +762,41 @@ object MultiModuleSdkI : MultiModuleSdkApi {
 
 ### 7.5 Comparacion de Providers -- Feature Encryption
 
-Cada patron multi-modulo con auto-discovery (H, I, J, K) requiere un Provider por feature. K reutiliza los mismos FeatureProvider de H (no crea providers nuevos). La diferencia entre H, I y J esta en como construyen las instancias internamente.
+Cada patron multi-modulo con auto-discovery (H, I, J, K) requiere un Provider por feature. K reutiliza los mismos FeatureProvider de H (no crea providers nuevos). La diferencia entre H, I y J esta en como construyen las instancias internamente. El `FeatureProvider` ya no es generico: cada provider declara `services: Map<Class<*>, (Resolver) -> Any>` — un **constructor por servicio**, indexado por la clase publicada — y se etiqueta con su `Flavor` para que cada wiring lo filtre.
 
 **Pattern H (Dagger dentro del feature):**
 
 ```kotlin
-class EncProvider : FeatureProvider<EncProvisions>(EncProvisions::class.java) {
+class EncProvider : FeatureProvider() {
+    override val flavor = Flavor.DAGGER
 
-    override val services: Map<Class<*>, (EncProvisions) -> Any> = mapOf(
-        EncryptionApi::class.java to EncProvisions::encryption,
-        HashApi::class.java      to EncProvisions::hash,
+    // Ambos servicios salen de UN @EncScope DaggerEncComponent. El memo construye
+    // ese componente una vez por instancia de provider y lo comparte entre las dos
+    // factories; pedir un servicio nunca reconstruye el componente (rompería el
+    // scope). La identidad de cada servicio la posee @EncScope; el Resolver no memoiza.
+    private val bundle = SharedComponent<EncBundle>()
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+        HashApi::class.java       provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
     )
-
-    override fun build(resolver: Resolver): EncProvisions =
-        buildEncProvisions(resolver.provision(CoreProvisions::class.java), resolver.logger)
 }
 ```
 
-Internamente, `buildEncProvisions()` invoca `DaggerEncComponent.builder()...build()`. El DaggerComponent queda encapsulado dentro del modulo del feature.
+Internamente, `buildEncBundle()` invoca `DaggerEncComponent.builder()...build()` y devuelve el `EncBundle` (handle interno del feature). El DaggerComponent queda encapsulado dentro del modulo del feature.
 
 **Pattern I (constructor injection puro):**
 
 ```kotlin
-class EncPureProvider : PureFeatureProvider<EncProvisions>(EncProvisions::class.java) {
+class EncPureProvider : FeatureProvider() {
+    override val flavor = Flavor.PURE
 
-    override val services: Map<Class<*>, (EncProvisions) -> Any> = mapOf(
-        EncryptionApi::class.java to EncProvisions::encryption,
-        HashApi::class.java      to EncProvisions::hash,
+    // Dos servicios independientes (sin componente compartido), cada factory
+    // construye el suyo. Solo lo consume el patron eager I (el Resolver cachea),
+    // asi que no hace falta memo.
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> DefaultEncryptionService(r.get(SdkLogger::class.java)) },
+        HashApi::class.java       provides { DefaultHashService() },
     )
-
-    override fun build(resolver: Resolver): EncProvisions {
-        val logger = resolver.logger
-        val enc = DefaultEncryptionService(logger)
-        val hash = DefaultHashService()
-        return object : EncProvisions {
-            override fun encryption() = enc
-            override fun hash() = hash
-        }
-    }
 }
 ```
 
@@ -806,37 +805,33 @@ Sin codegen. Sin framework. Instanciacion directa con constructores. La desventa
 **Pattern J (kotlin-inject):**
 
 ```kotlin
+@EncKIScope
 @Component
-abstract class KIEncComponent(
+internal abstract class KIEncComponent(
     @get:Provides val logger: SdkLogger,
 ) {
     abstract val encryption: EncryptionApi
     abstract val hash: HashApi
 
-    @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
-    @Provides fun hashApi(): HashApi = DefaultHashService()
+    @EncKIScope @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
+    @EncKIScope @Provides fun hashApi(): HashApi = DefaultHashService()
 }
 
-class EncKIProvider : KIFeatureProvider<EncProvisions>(EncProvisions::class.java) {
+class EncKIProvider : FeatureProvider() {
+    override val flavor = Flavor.KI
 
-    override val services: Map<Class<*>, (EncProvisions) -> Any> = mapOf(
-        EncryptionApi::class.java to EncProvisions::encryption,
-        HashApi::class.java      to EncProvisions::hash,
+    // Ambos servicios salen de UN @EncKIScope KIEncComponent. El memo lo construye
+    // una vez por instancia de provider y lo comparte entre las dos factories, asi
+    // que el patron eager J construye el componente una sola vez.
+    private val component = SharedComponent<KIEncComponent>()
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.encryption },
+        HashApi::class.java       provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.hash },
     )
-
-    override fun build(resolver: Resolver): EncProvisions {
-        val component = KIEncComponent::class.create(logger = resolver.logger)
-        val enc = component.encryption
-        val hash = component.hash
-        return object : EncProvisions {
-            override fun encryption() = enc
-            override fun hash() = hash
-        }
-    }
 }
 ```
 
-KSP genera Kotlin puro (no Java como KAPT). El @Component de kotlin-inject es simultaneamente Module y Component -- menos boilerplate que Dagger. Pero la indirection extra (KIComponent -> object : Provisions) anade una capa que en Dagger ya existia naturalmente.
+KSP genera Kotlin puro (no Java como KAPT). El @Component de kotlin-inject es simultaneamente Module y Component -- menos boilerplate que Dagger. El `@EncKIScope` memoiza cada `@Provides` (DoubleCheck dentro del componente), alineando el flavor KI con el resto del catalogo. El componente se publica directamente como los dos servicios — sin capa intermedia de "provisions".
 
 ### 7.6 Pattern E2 -- Entry Registration
 
@@ -844,32 +839,31 @@ E2 usa un enfoque intermedio: cada feature se declara como un entry en un archiv
 
 ```kotlin
 // Entries.kt en wiring-e2
-internal fun encAutoEntry(logger: SdkLogger) = AutoProvisionEntry(
-    provisionClass = EncProvisions::class.java,
-    dependencies = setOf(CoreProvisions::class.java),
-    serviceClasses = setOf(EncryptionApi::class.java, HashApi::class.java),
-    build = { registry ->
-        DaggerEncComponent.builder()
-            .core(registry.provision(CoreProvisions::class.java))
-            .logger(logger)
-            .build()
-    },
-    services = { prov ->
-        mapOf(
-            EncryptionApi::class.java to prov.encryption(),
-            HashApi::class.java to prov.hash(),
-        )
-    },
-)
+internal fun encAutoEntry(): AutoServiceEntry {
+    // Ambos servicios salen de UN @EncScope component; el memo lo construye una
+    // vez y lo comparte entre las dos factories. E2 construye todas las factories
+    // de un feature cuando ese feature se requiere por primera vez, asi que sin el
+    // memo el bundle se construiria dos veces y rompería el scope.
+    val bundle = SharedComponent<EncBundle>()
+    return AutoServiceEntry(
+        featureId = EncFeatureId::class.java,
+        dependencies = setOf(ObservabilityFeatureId::class.java),
+        services = mapOf(
+            EncryptionApi::class.java to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+            HashApi::class.java       to { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
+        ),
+    )
+}
 
 // Agregar un feature = agregar 1 funcion + 1 linea aqui:
-internal fun allAutoEntries(config: SdkConfig, logger: SdkLogger) = listOf(
-    coreAutoEntry(config, logger),
-    encAutoEntry(logger),
-    authAutoEntry(logger),
-    storAutoEntry(logger),
-    anaAutoEntry(logger),
-    synAutoEntry(logger),  // <- 1 linea por feature
+internal fun allAutoEntries(context: Context, config: SdkConfig) = listOf(
+    observabilityAutoEntry(),
+    coreAutoEntry(config, context),
+    encAutoEntry(),
+    authAutoEntry(),
+    storAutoEntry(),
+    anaAutoEntry(),
+    synAutoEntry(),  // <- 1 linea por feature
 )
 ```
 

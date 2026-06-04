@@ -139,7 +139,7 @@ provisions on-demand con DFS recursivo. Cada feature usa Dagger internamente.
 |----------|-----------|---------|
 | Auto-registro (grafo) | **OK** | `META-INF/services` + ServiceLoader. Zero edicion central |
 | Compile-time safety | **PARCIAL** | Dagger valida cada Component individualmente, pero un provider faltante es error runtime |
-| Lazy | **OK** | DFS genuino: `builtProvisionCount == 0` tras init (confirmado en 9 tests de memoria) |
+| Lazy | **OK** | DFS genuino: `builtFeatureCount == 0` tras init (confirmado en 9 tests de memoria) |
 | Thread-safe shutdown | **OK** | `concurrentShutdown` pasa 200 rounds. synchronized + ConcurrentHashMap |
 | Logger persistente | **OK** | ObservabilityProvider con flag `persistent` sobrevive a shutdown/reinit |
 | Madurez | **ALTA** | Dagger: 10+ anos. ServiceLoader: JDK estandar. 35 tests, 10K ciclos, zero leaks |
@@ -225,7 +225,7 @@ paralelo, merge conflicts garantizados. Solo gestionable si UN dev mantiene el w
 y se acepta cuello de botella. Mitigable con KSP propio para el `when` (reduce a ~50
 ediciones), pero el `modules=[...]` sigue siendo manual.
 
-#### 3.4.2 Pattern E2 -- AutoProvisionRegistry + DFS
+#### 3.4.2 Pattern E2 -- AutoServiceRegistry + DFS
 
 | Criterio | Evaluacion |
 |----------|-----------|
@@ -329,7 +329,7 @@ tooling support y Amazon como maintainer.
 - Dagger 2 es estandar Android (Google-maintained, 10+ anos)
 - Resolver DFS probado: 35 tests, 10K ciclos, zero leaks
 - Auto-registro zero-touch via META-INF/services
-- Lazy genuino demostrado (builtProvisionCount == 0 tras init)
+- Lazy genuino demostrado (builtFeatureCount == 0 tras init)
 - Thread-safe: thunderingHerd (100 threads), concurrentShutdown (200 rounds)
 
 **Trade-off:** 77x mas lento init, 115x mas lento re-init, compile-time parcial.
@@ -382,7 +382,7 @@ de features nuevos es bajo (2-3/mes), es tolerable. Si es alto (5+/mes), no es v
 | **N** (sweet-spi + Koin) | Sin compile-time safety. Resolve 74x mas lento que O2 (6,328 vs 86 ns). Koin runtime = bindings rotos en produccion. **Bonus:** facade inmutable nativo | Compile-time safety (MUST HAVE) |
 | **L** (Koin + ServiceLoader) | Mismos problemas que N + ServiceLoader overhead. Init 154K ns, resolve 6,244 ns | Compile-time (MUST) + rendimiento |
 | **M** (Koin + ServiceLoader Lazy) | El peor performer overall. Lazy cascade 48,334 ns. Re-init 1.2M ns | Compile-time (MUST) + rendimiento |
-| **E2** (AutoProvisionRegistry) | Semi-auto-registro grafo (1 linea por feature en `allEntries()`). Sin embargo facade SI inmutable y compile-time COMPLETA | Auto-registro grafo parcial |
+| **E2** (AutoServiceRegistry) | Semi-auto-registro grafo (1 linea por feature en `allEntries()`). Sin embargo facade SI inmutable y compile-time COMPLETA | Auto-registro grafo parcial |
 | **K** (AndroidManifest) | Init 2x mas lento que H sin beneficio. Solo viable si R8 elimina META-INF. Comparte con H facade inmutable | Alternativa a H si R8 es problema |
 | **Q2** (Hilt-style Dagger Lazy) | No auto-registro grafo + facade no inmutable. **Doble** edicion central. Alternativa viable si se acepta KSP propio para el `when` | Auto-registro (MUST HAVE) + facade |
 
@@ -431,7 +431,7 @@ el caso.
 | `concurrentShutdown` | 200 rounds OK | Thread-safe: read vs shutdown race sin crash |
 | `thunderingHerd` | 100 threads, todos `assertSame` | Singleton identity bajo contention extrema |
 | `concurrentBuild` | 100 rounds, 6 threads | DFS thread-safe: 6 threads construyen simultaneamente |
-| `builtProvisionCount == 0` tras init | 9 tests OK | Laziness genuina: init no construye nada |
+| `builtFeatureCount == 0` tras init | 9 tests OK | Laziness genuina: init no construye nada |
 | `leakDetection` | 1,000 ciclos, delta < 2,048 KB | Zero memory leaks en el Resolver |
 | `stress10K` | 10,000 ciclos, heap = 4 KB | Estabilidad a escala extrema |
 | `rapidFire` | 5,000 ciclos | Ciclo init/get/shutdown determinista y repetible |
@@ -526,7 +526,7 @@ Independientemente del patron elegido, mantener la suite de tests ejecutandose e
 | **H (ServiceLoader + Resolver + Dagger)** | **1** | **Produccion inmediata + facade inmutable nativo** | Equipos que priorizan zero-touch end-to-end y madurez probada. Aceptan compile-time parcial mitigado con `verify()` test |
 | **O2 (Metro Lazy)** | **1** | **Mejor perf, requiere KSP propio para facade** | Equipos que priorizan rendimiento + compile-time completa Y aceptan invertir ~200 LOC en KSP custom o aceptan editar `when` por API |
 | **P2 (kotlin-inject-anvil Lazy)** | **1** | **Variante O2 con KSP estandar y maintainer corporativo** | Equipos que quieren Tier 1 con menor riesgo de framework (Amazon mantiene). Mismo caveat de facade |
-| **E2 (AutoProvisionRegistry)** | **2** | **Sweet spot Dagger: compile-time COMPLETA + facade inmutable** | Equipos que aceptan 1 linea por feature en `allEntries()` y quieren Dagger sin merge conflicts en `@Component` |
+| **E2 (AutoServiceRegistry)** | **2** | **Sweet spot Dagger: compile-time COMPLETA + facade inmutable** | Equipos que aceptan 1 linea por feature en `allEntries()` y quieren Dagger sin merge conflicts en `@Component` |
 | Q2 (Hilt-style Dagger Lazy) | 4 | Solo si se acepta KSP propio para `when` Y disciplina de rebase para `@Component` | Equipos pequenos con pocas features nuevas/mes |
 | K (AndroidManifest Discovery) | 3 | Solo si R8 elimina META-INF | Alternativa a H en entornos ProGuard agresivos |
 | N (sweet-spi + Koin) | 5 | No recomendado a escala | Solo si el equipo ya usa Koin y no puede migrar |

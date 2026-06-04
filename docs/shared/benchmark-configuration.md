@@ -78,7 +78,7 @@ Benchmarks de escalabilidad con features sinteticas (10, 50, 100, 200, 500 featu
 | Engine | Patrones que representa | Grafos |
 |--------|------------------------|--------|
 | Resolver | H, I, J | linear, tree, diamond |
-| AutoProvisionRegistry | E2 | linear, tree, diamond |
+| AutoServiceRegistry | E2 | linear, tree, diamond |
 
 **D y G excluidos:** sus when-blocks/ensure*() requieren codigo hardcodeado por feature.
 Este benchmark demuestra por que los patrones de registry/resolver son necesarios a 100+ features.

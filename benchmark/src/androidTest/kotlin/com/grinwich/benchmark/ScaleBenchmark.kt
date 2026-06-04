@@ -22,11 +22,11 @@ import kotlin.random.Random
  *
  * - **ResolverHarness** (simula Pattern H/I/J/K): las dependencias son implicitas.
  *   Cada feature declara sus deps en su funcion build() y el Resolver las descubre
- *   via DFS. Es el patron de FeatureProvider.build(resolver) -> resolver.provision(dep).
+ *   via DFS. Es el patron de FeatureProvider.services (factories que llaman resolver.get(dep)).
  *
  * - **RegistryHarness** (simula Pattern E2): las dependencias son explicitas.
  *   Cada feature las declara upfront en un Set<Int>. El registry hace DFS iterativo
- *   usando esas declaraciones. Es el patron de AutoProvisionEntry.dependencies.
+ *   usando esas declaraciones. Es el patron de AutoServiceEntry.dependencies.
  *
  * Ambos usan Int keys en vez de Class<*> porque no se pueden generar N clases
  * unicas en runtime en Android (object : Any() {}.javaClass devuelve la misma clase).
@@ -225,9 +225,9 @@ class ScaleBenchmark {
     // ════════════════════════════════════════════════════════
 
     /**
-     * Simula el AutoProvisionRegistry del patron E2.
+     * Simula el AutoServiceRegistry del patron E2.
      *
-     * En produccion, E2 usa AutoProvisionEntry con deps declaradas upfront
+     * En produccion, E2 usa AutoServiceEntry con deps declaradas upfront
      * en un Set<Class>. El registry hace DFS iterativo post-order usando esas
      * declaraciones. Aqui replicamos la misma logica con Int keys.
      *
@@ -242,7 +242,7 @@ class ScaleBenchmark {
 
         fun resolve(id: Int) {
             if (built.contains(id)) return
-            // Iterative DFS — same as AutoProvisionRegistry.ensureBuilt
+            // Iterative DFS — same as AutoServiceRegistry.ensureBuilt
             val buildOrder = ArrayDeque<Int>()
             val visited = HashSet<Int>()
             val stack = ArrayDeque<Int>()

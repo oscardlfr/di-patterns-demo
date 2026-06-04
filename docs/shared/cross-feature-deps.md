@@ -153,15 +153,14 @@ El resolver construye la cadena automaticamente: `get<AuthApi>()` -> constructor
 ```kotlin
 class AuthPureProvider : FeatureProvider() {
     override val flavor = Flavor.PURE
-    override val services = setOf(AuthApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val auth = DefaultAuthService(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to auth)
-    }
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            DefaultAuthService(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    )
 }
 ```
 
@@ -183,15 +182,14 @@ internal abstract class KIAuthComponent(
 
 class AuthKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(AuthApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KIAuthComponent::class.create(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to component.auth)
-    }
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            KIAuthComponent::class.create(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            ).auth
+        },
+    )
 }
 ```
 
@@ -298,8 +296,8 @@ otros feature-impl.
 | **E2** (multi) | Automatico | `dependencies=[...]` + DFS on-demand | 1 linea por feature en `allEntries()`; facade inmutable via registry |
 | **G** (multi) | Automatico | Factory functions + provision interfaces | `ensure*()` crecen por feature + `when` en facade |
 | **H** (multi) | Automatico | FeatureProviders + DFS resolver | ~3.5x init overhead; facade inmutable via resolver |
-| **I** (multi) | Automatico | PureFeatureProviders + DFS resolver | Zero compile-time safety; facade inmutable |
-| **J** (multi) | Automatico | KIFeatureProviders + DFS resolver | KSP overhead, = H; facade inmutable |
+| **I** (multi) | Automatico | FeatureProviders (Flavor.PURE) + DFS resolver | Zero compile-time safety; facade inmutable |
+| **J** (multi) | Automatico | FeatureProviders (Flavor.KI) + DFS resolver | KSP overhead, = H; facade inmutable |
 | **K** (multi) | Automatico | FeatureProviders via AndroidManifest + DFS resolver | IPC overhead (PackageManager); facade inmutable |
 | **L** (multi) | Automatico | Koin modules via ServiceLoader + `get()` | ServiceLoader es JVM-only; facade inmutable via koin.get |
 | **M** (multi) | Automatico | Koin modules listados manualmente + `get()` | Modulos crecen linealmente; facade inmutable |

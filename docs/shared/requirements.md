@@ -212,11 +212,11 @@ compilacion.
 | 1 | Inicializacion selectiva | PARCIAL | Todos los providers instalados; construye solo lo pedido |
 | 2 | Aislamiento del consumidor | OK | API minima: `init()` + `get<T>()`. Wiring inmutable |
 | 3 | Singletons compartidos | OK | CoreComponent via CoreProvisions + resolver cache |
-| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.provision()` |
+| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.get()` |
 | 5 | Independencia del core | OK | Cada feature-impl compila independientemente |
 | 6 | Auto-registro (grafo) | OK | Wiring inmutable. Zero edicion central con ServiceLoader |
 | 7 | Binario eficiente | OK | Solo los feature-impl incluidos en Gradle |
-| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.provision()` |
+| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.get()` |
 | 9 | Seguridad en compilacion | PARCIAL | Dagger valida cada Component, pero provider faltante es error runtime |
 | 10 | KMP | NO | Dagger es JVM |
 | 11 | Wiring del facade inmutable | OK | `resolver.get(clazz)` -- HashMap lookup, sin `when` |
@@ -229,11 +229,11 @@ compilacion.
 | 1 | Inicializacion selectiva | PARCIAL | Todos los providers instalados; construye solo lo pedido (= H) |
 | 2 | Aislamiento del consumidor | OK | API minima: `init()` + `get<T>()`. Wiring inmutable |
 | 3 | Singletons compartidos | OK | Resolver cache. Sin DI framework |
-| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.provision()` (= H) |
+| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.get()` (= H) |
 | 5 | Independencia del core | OK | Cada feature-impl compila independientemente |
-| 6 | Auto-registro (grafo) | OK | ServiceLoader descubre PureFeatureProvider. Zero edicion central |
+| 6 | Auto-registro (grafo) | OK | ServiceLoader descubre `FeatureProvider` (Flavor.PURE). Zero edicion central |
 | 7 | Binario eficiente | OK | Solo los feature-impl incluidos en Gradle |
-| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.provision()` (= H) |
+| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.get()` (= H) |
 | 9 | Seguridad en compilacion | NO | Zero DI framework = zero validacion en compilacion. Errores runtime |
 | 10 | KMP | PARCIAL | Sin Dagger. Constructor injection puro. ServiceLoader es JVM, pero la logica es portable |
 | 11 | Wiring del facade inmutable | OK | Mismo Resolver que H -- HashMap lookup, sin `when` |
@@ -246,11 +246,11 @@ compilacion.
 | 1 | Inicializacion selectiva | PARCIAL | Todos los providers instalados; construye solo lo pedido (= H) |
 | 2 | Aislamiento del consumidor | OK | API minima: `init()` + `get<T>()`. Wiring inmutable |
 | 3 | Singletons compartidos | OK | Resolver cache. kotlin-inject Components |
-| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.provision()` (= H) |
+| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.get()` (= H) |
 | 5 | Independencia del core | OK | Cada feature-impl compila independientemente |
-| 6 | Auto-registro (grafo) | OK | ServiceLoader descubre KIFeatureProvider. Zero edicion central |
+| 6 | Auto-registro (grafo) | OK | ServiceLoader descubre `FeatureProvider` (Flavor.KI). Zero edicion central |
 | 7 | Binario eficiente | OK | Solo los feature-impl incluidos en Gradle |
-| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.provision()` (= H) |
+| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.get()` (= H) |
 | 9 | Seguridad en compilacion | PARCIAL | kotlin-inject valida cada Component, pero provider faltante es error runtime (= H) |
 | 10 | KMP | PARCIAL | kotlin-inject soporta KMP. ServiceLoader es JVM, pero podria sustituirse por expect/actual |
 | 11 | Wiring del facade inmutable | OK | Mismo Resolver que H -- HashMap lookup, sin `when` |
@@ -263,11 +263,11 @@ compilacion.
 | 1 | Inicializacion selectiva | PARCIAL | Todos los providers instalados; construye solo lo pedido (= H) |
 | 2 | Aislamiento del consumidor | OK | API minima: `init(context, config)` + `get<T>()`. Wiring inmutable |
 | 3 | Singletons compartidos | OK | Resolver cache. Mismos FeatureProviders que H |
-| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.provision()` (= H) |
+| 4 | Instanciacion lazy | OK | `get<T>()` dispara DFS via `resolver.get()` (= H) |
 | 5 | Independencia del core | OK | Cada feature-impl compila independientemente |
 | 6 | Auto-registro (grafo) | OK | AndroidManifest meta-data + manifest merger. Zero edicion central |
 | 7 | Binario eficiente | OK | Solo los feature-impl incluidos en Gradle |
-| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.provision()` (= H) |
+| 8 | Dependencias cruzadas | OK | DFS automatico via `resolver.get()` (= H) |
 | 9 | Seguridad en compilacion | PARCIAL | Dagger valida cada Component, pero provider faltante es error runtime (= H) |
 | 10 | KMP | NO | AndroidManifest + PackageManager son Android-only |
 | 11 | Wiring del facade inmutable | OK | Mismo Resolver que H -- HashMap lookup, sin `when` |
