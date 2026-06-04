@@ -5,7 +5,6 @@ import com.grinwich.sdk.contracts.error.NoProviderFoundException
 import com.grinwich.sdk.contracts.error.ProviderAlreadyFailedException
 import com.grinwich.sdk.contracts.error.ProviderBuildException
 import com.grinwich.sdk.contracts.error.ServiceCastException
-import com.grinwich.sdk.contracts.error.ServiceNotAvailableException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -65,13 +64,20 @@ class AutoServiceRegistryTest {
         dependencies: Set<Class<*>> = emptySet(),
         persistent: Boolean = false,
         build: (AutoServiceRegistry) -> Map<Class<*>, Any>,
-    ) = AutoServiceEntry(
-        featureId = id,
-        dependencies = dependencies,
-        serviceClasses = services,
-        persistent = persistent,
-        build = build,
-    )
+    ): AutoServiceEntry {
+        // Fan the single build() across the declared keys through one memoized
+        // call, so a multi-key entry still builds once and a key the build never
+        // produces fails when that key's constructor runs.
+        val pass = SharedComponent<Map<Class<*>, Any>>()
+        return AutoServiceEntry(
+            featureId = id,
+            dependencies = dependencies,
+            persistent = persistent,
+            services = services.associate { k ->
+                k to { r: AutoServiceRegistry -> pass { build(r) }.getValue(k) }
+            },
+        )
+    }
 
     // ------------------------------------------------------------------ //
     // Happy path
@@ -282,14 +288,17 @@ class AutoServiceRegistryTest {
     // ------------------------------------------------------------------ //
 
     @Test
-    fun `throws ServiceNotAvailableException when build omits a declared service`() {
+    fun `declared service the build never produces surfaces as ProviderBuildException`() {
         val registry = AutoServiceRegistry()
         registry.install(entry(
             id = FeatureIdA::class.java,
             services = setOf(ServiceA::class.java, ServiceB::class.java),
         ) { mapOf(ServiceA::class.java to ImplA()) })
 
-        assertThrows(ServiceNotAvailableException::class.java) {
+        // Each declared key now has its own constructor; a key the build never
+        // produces fails when that constructor runs (NoSuchElementException),
+        // wrapped as ProviderBuildException.
+        assertThrows(ProviderBuildException::class.java) {
             registry.get(ServiceB::class.java)
         }
     }
@@ -411,14 +420,15 @@ class AutoServiceRegistryTest {
                 AutoServiceEntry(
                     featureId = self,
                     dependencies = deps,
-                    // Only the root exposes the service the test resolves
-                    // by; the rest are pure dependency nodes that must be
-                    // built first.
-                    serviceClasses = if (isRoot) setOf(ServiceA::class.java) else emptySet(),
                     persistent = false,
-                    build = {
-                        if (isRoot) mapOf(ServiceA::class.java to ImplA())
-                        else emptyMap()
+                    // Only the root exposes the service the test resolves by; the
+                    // rest are pure dependency nodes that must be built first.
+                    services = if (isRoot) {
+                        mapOf<Class<*>, (AutoServiceRegistry) -> Any>(
+                            ServiceA::class.java to { ImplA() },
+                        )
+                    } else {
+                        emptyMap()
                     },
                 ),
             )

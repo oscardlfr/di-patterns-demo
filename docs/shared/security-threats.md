@@ -272,7 +272,7 @@ muchos features con equipos distribuidos**.
 | **B** | `Feature` enum + `when (feature)` que mapea a `@Component` + `ensureXxx()` + integracion en bridge `CoreApis` |
 | **D** | `MultiModuleSdk.get()` en su `when (clazz)` + nuevo `ensureXxx()` privado + double-check locking + import de `DaggerXxxComponent` |
 | **E** | Anadir entry a `allEntries()` + declarar `dependencies: Set<Class<*>>` + `Feature` enum (consumer-facing) |
-| **E2** | Anadir entry a `allEntries()` + declarar `dependencies: Set<Class<*>>` + `serviceClasses: Set<Class<*>>` |
+| **E2** | Anadir entry a `allEntries()` + declarar `dependencies: Set<Class<*>>` + `services: Map<Class<*>, (AutoServiceRegistry) -> Any>` |
 | **G** | Anadir factory function publica al feature + llamar desde `ensureXxx()` del wiring + `when (clazz)` de `get()` |
 | **Q** | `@Component(modules = [HiltEncModule::class, ...])` central + `when (clazz)` + getters `fun encryption(): EncryptionApi` |
 | **Q2** | Igual que Q + envolver cada singleton en `dagger.Lazy<T>` |

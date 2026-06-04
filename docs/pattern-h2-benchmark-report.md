@@ -17,17 +17,18 @@
 
 ## 1. Tesis: que distingue H2 de H
 
-H **ya es lazy a nivel de provider** (`build()` se invoca en el primer `get()`), pero
-`build()` devuelve un `Map<Class<*>, Any>` **ya materializado** y el `Resolver` lo cachea
-entero de golpe. Si un provider expone varios servicios desde **un mismo componente con
+Ambos ejes comparten **el mismo** contrato: `services: Map<Class<*>, (Resolver) -> Any>`
+(un constructor por servicio). Lo único que cambia es el **modo del Resolver**. En H
+(eager) el `Resolver` invoca cada constructor una vez al primer acceso y cachea el `Map`
+resultante de golpe. Si un provider expone varios servicios desde **un mismo componente con
 scope** (el unico caso del grafo: `EncProvider` -> `EncryptionApi` + `HashApi` desde un
 `@EncScope` component), pedir uno materializa el otro tambien.
 
-H2 cambia el contrato del `Resolver` a **despachador lazy puro** (`lazyServices = true`):
+H2 pone el mismo `Resolver` en modo **despachador lazy puro** (`lazyServices = true`):
 
-- `buildLazy()` registra **una factory por servicio** (`{ component.encryption() }`,
-  `{ component.hash() }`). El componente Dagger se crea **una vez** (barato), pero cada
-  servicio se instancia solo en su propio `get()`.
+- El map `services` declara **una factory por servicio** (`{ component.encryption() }`,
+  `{ component.hash() }`). El componente Dagger se crea **una vez** (barato, vía
+  `SharedComponent`), pero cada servicio se instancia solo en su propio `get()`.
 - El `Resolver` **no memoiza**: despacha la factory en cada `get()`. La **identidad del
   singleton la posee el scope de Dagger** (`@EncScope` DoubleCheck), no el `Resolver`.
 
@@ -63,7 +64,10 @@ Mediana de `timeNs`, run coherente 2026-06-03 (S22 Ultra, `profiling.mode=None`)
   H2 **no los construye** -> 4,2× mas rapido. Es el caso de uso que justifica el patron:
   un componente con scope que publica muchos servicios de los que la app usa pocos.
 - **heavyFull (el reverso honesto):** si acabas usando los 6, H2 es ~1,9% mas lento — paga el
-  dispatch por-servicio y unas pocas allocs extra de lambdas, sin ahorrar nada.
+  overhead del dispatch por-servicio (lookup + el accessor del `@Scope`/`SharedComponent`),
+  sin ahorrar nada. El dispatch warm es puro: sin cache en el Resolver y, tras inlinear
+  `SharedComponent` + despachar `factory(this)` directo (sin wrapper), sin allocations por
+  `get()` — su coste warm re-validado (~125 ns) queda al nivel del baseline (~119 ns).
 - **realEncResolve (el grafo real):** H2 es **+5% mas lento**. `Hash` (`DefaultHashService`)
   es tan barato de construir que el overhead del dispatch lazy supera al ahorro de no
   construirlo. **En el grafo actual del demo, H2 es una ligera perdida neta.**
@@ -124,34 +128,46 @@ identidad**, confirmando que el scope, no el Resolver, es el dueño.
 ## 5. Diseño (delegacion pura)
 
 ```kotlin
-// EncProvider.buildLazy — solo afecta a quien use el Resolver en modo lazy (H2)
-override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> {
-    val bundle = buildEncBundle(resolver.get(SdkLogger::class.java)) // componente @EncScope: 1 vez
-    return mapOf(
-        EncryptionApi::class.java to { bundle.encryption() }, // diferido; @EncScope memoiza
-        HashApi::class.java       to { bundle.hash() },       // nunca se invoca si no pides Hash
-    )
-}
+// EncProvider — el MISMO map sirve a H (eager) y H2 (lazy); solo cambia el modo del Resolver
+private val bundle = SharedComponent<EncBundle>()      // memo per-instancia: componente @EncScope 1 vez
+override val services = mapOf(
+    EncryptionApi::class.java provides { r ->
+        bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() // 1er hermano construye el componente
+    },
+    HashApi::class.java provides { r ->
+        bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash()       // en H2: nunca se invoca si no pides Hash
+    },
+)
 ```
 
 ```kotlin
 // Resolver.get() — rama lazy: despacho puro, sin cache
 if (lazyServices) {
-    val factory = serviceFactories[clazz] ?: throw ServiceNotAvailableException(...)
-    return castOrThrow(clazz, factory())   // identidad la posee el scope de la factory
+    val factory = serviceFactories[key] ?: throw ServiceNotAvailableException(...)
+    return try {
+        castOrThrow(clazz, factory())      // identidad la posee el scope/SharedComponent de la factory
+    } catch (e: StackOverflowError) {
+        // El despacho lazy resuelve cross-deps fuera del build lock, así que un
+        // cross-cycle alcanzable solo por una factory diferida recursa aquí en vez
+        // de detectarse en ensureBuilt (eager lo sigue cazando nativamente bajo el
+        // lock). Se convierte en la excepción tipada en la frontera de despacho.
+        throw CircularDependencyException(clazz.simpleName)
+    }
 }
 ```
 
-La ruta **eager (H/I/J/K) no cambia**: sigue materializando el `build()` y cacheando en
-`resolvedServices` (el Resolver es el dueño del singleton). El flag `lazyServices` (default
-`false`) no introduce cambio de comportamiento en la ruta eager — verificado por la bateria
-de tests unitarios JVM de `di-contracts`.
+La ruta **eager (H/I/J/K) no cambia de comportamiento**: invoca cada constructor por-servicio
+de `services` una vez al primer acceso y cachea en `resolvedServices` (el Resolver es el dueño
+del singleton), byte-equivalente al antiguo `build()`. El flag `lazyServices` (default `false`)
+no introduce cambio en la ruta eager — verificado por la bateria de tests unitarios JVM de
+`di-contracts`.
 
 | | H (eager) | **H2 (lazy)** | O2/P2/Q2 (framework lazy) |
 |---|---|---|---|
 | Granularidad laziness | provider | **servicio** | binding |
-| Dueño del singleton | Resolver (cache) | **scope de Dagger (`@Scope`)** | scope del framework |
-| Mecanismo | `build()` -> Map materializado | **factory `() -> T` despachada** | `Lazy<T>` en inyeccion |
+| Dueño del singleton | Resolver (cache) | **scope de Dagger (`@Scope`) / `SharedComponent`** | scope del framework |
+| Contrato | `services: Map<Class<*>, (Resolver) -> Any>` | **idéntico** (mismo map) | binding del framework |
+| Mecanismo | Resolver invoca+cachea cada constructor | **Resolver despacha el constructor, no memoiza** | `Lazy<T>` en inyeccion |
 | Gana cuando | — | **multi-servicio + consumo parcial + servicios caros** | re-init frecuente |
 
 ---

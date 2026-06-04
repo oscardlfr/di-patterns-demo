@@ -7,7 +7,7 @@ import com.grinwich.sdk.api.StorageApi
 import com.grinwich.sdk.api.SyncApi
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
 import me.tatarka.inject.annotations.Scope
@@ -32,15 +32,16 @@ internal abstract class KISynComponent(
 /** Sync provider with flavor [Flavor.KI]. Consumed by pattern J. */
 class SynKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(SyncApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KISynComponent::class.create(
-            auth = resolver.get(AuthApi::class.java),
-            storage = resolver.get(StorageApi::class.java),
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(SyncApi::class.java to component.sync)
-    }
+    // Consumed only by eager pattern J (the Resolver caches), so no provider memo.
+    override val services = mapOf(
+        SyncApi::class.java provides { r ->
+            KISynComponent::class.create(
+                auth = r.get(AuthApi::class.java),
+                storage = r.get(StorageApi::class.java),
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            ).sync
+        },
+    )
 }

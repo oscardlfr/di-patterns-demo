@@ -143,9 +143,10 @@ class ServiceRegistry {
 // ============================================================
 
 /**
- * Evolution of [ServiceEntry]: declares [serviceClasses] up front so they can
- * be indexed at install time. Entries are INSTALLED (cataloged) at init, but
- * BUILT only on the first `get<T>()` that requires them.
+ * Evolution of [ServiceEntry]: declares its [services] map up front so the keys
+ * can be indexed at install time without building anything. Entries are
+ * INSTALLED (cataloged) at init, but BUILT only on the first `get<T>()` that
+ * requires them.
  *
  * @param persistent When `true`, the entry's built services survive [AutoServiceRegistry.clear]
  * and remain available across init/shutdown cycles (e.g. logger).
@@ -153,13 +154,17 @@ class ServiceRegistry {
 class AutoServiceEntry(
     val featureId: Class<*>,
     val dependencies: Set<Class<*>> = emptySet(),
-    val serviceClasses: Set<Class<*>>,
     val persistent: Boolean = false,
-    private val build: (AutoServiceRegistry) -> Map<Class<*>, Any>,
+    /**
+     * Single source of truth for what this feature contributes: service type →
+     * per-service constructor. Replaces the former `serviceClasses` (keys) +
+     * `build` (eager map) pair. Built eagerly per feature: when the feature is
+     * first required, every constructor runs once and the results are cached.
+     */
+    val services: Map<Class<*>, (AutoServiceRegistry) -> Any>,
 ) {
     internal fun buildAndRegister(registry: AutoServiceRegistry) {
-        val services = build(registry)
-        registry.putServices(services)
+        registry.putServices(services.mapValues { (_, factory) -> factory(registry) })
         registry.putFeature(featureId) // LAST — gate for other threads
     }
 }
@@ -193,7 +198,7 @@ class AutoServiceRegistry {
         // persistent features are not rebuilt — the cached service in `services`
         // wins via the fast path in `get()`.
         catalog[entry.featureId] = entry
-        for (svc in entry.serviceClasses) {
+        for (svc in entry.services.keys) {
             serviceIndex[svc] = entry.featureId
         }
         if (entry.persistent) persistentFeatures[entry.featureId] = true
@@ -247,7 +252,7 @@ class AutoServiceRegistry {
             val persistentBuilt = persistentFeatures.keys.filter { featuresBuilt.containsKey(it) }
             val servicesToKeep = persistentBuilt
                 .flatMap { id ->
-                    catalog[id]?.serviceClasses?.mapNotNull { svc ->
+                    catalog[id]?.services?.keys?.mapNotNull { svc ->
                         services[svc]?.let { svc to it }
                     } ?: emptyList()
                 }

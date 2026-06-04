@@ -21,7 +21,7 @@ en cada escenario.
 | **Accessors** | `val encryption: EncryptionApi` | `val encryption: Lazy<EncryptionApi>` |
 | **Init** | `createGraphFactory<Factory>().create(...)` | Identico |
 | **Resolucion** | `graph.encryption` (acceso directo) | `graph.encryption.value` (materializa) |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_graph = null` | `LazyCreationTracker.deactivate()` + `_graph = null` |
 
 Metro genera `Lazy<T>` wrappers que envuelven el provider. El primer `.value`
@@ -36,7 +36,7 @@ cacheado directamente.
 | **Accessors** | `abstract val encryption: EncryptionApi` | Identico (pero `@SingleIn` scope) |
 | **Init** | `SdkComponent::class.create(...)` | Identico |
 | **Resolucion** | `component.encryption` | `component.encryption` (lazy via scope) |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_component = null` | `LazyCreationTracker.deactivate()` + `_component = null` |
 
 kotlin-inject-anvil con `@SingleIn` genera providers que internamente usan
@@ -51,7 +51,7 @@ kotlin-inject-anvil con `@SingleIn` genera providers que internamente usan
 | **Accessors** | `fun encryption(): EncryptionApi` | `fun encryption(): dagger.Lazy<EncryptionApi>` |
 | **Init** | `DaggerSdkComponent.factory().create(...)` | Identico |
 | **Resolucion** | `component.encryption()` | `component.encryption().get()` |
-| **Tracking** | `builtProvisionCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
+| **Tracking** | `builtFeatureCount = 5` (hardcoded) | `LazyCreationTracker.Instance` (real) |
 | **Shutdown** | `_component = null` | `LazyCreationTracker.deactivate()` + `_component = null` |
 
 Dagger genera `dagger.Lazy<T>` que funciona como `DoubleCheck`: thread-safe,
@@ -64,18 +64,23 @@ O2/P2/Q2 difieren el singleton en el **punto de inyeccion** (`Lazy<T>` del
 framework, grafo compile-time). H/H2 son runtime (ServiceLoader + `Resolver`
 DFS), y el eje lazy de H2 es **service-granular en la frontera del Resolver**:
 
-| Aspecto | H (eager-en-build) | H2 (lazy-factory) |
-|---------|--------------------|--------------------|
-| **Contribucion** | `build()` -> `Map<Class, Any>` materializado | `buildLazy()` -> `Map<Class, () -> Any>` (factory por servicio) |
-| **Resolver** | cachea el map; el Resolver **posee** el singleton | despacha la factory; **no memoiza** |
-| **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) |
+| Aspecto | H (eager) | H2 (lazy-factory) |
+|---------|-----------|--------------------|
+| **Contribucion** | `services: Map<Class<*>, (Resolver) -> Any>` (constructor por-servicio) | **idéntico** — el mismo map; la contribución NO cambia entre ejes |
+| **Resolver** | invoca cada constructor 1 vez al primer acceso y **cachea**; el Resolver **posee** el singleton | despacha el constructor en cada `get()`; **no memoiza** |
+| **Dueño del singleton** | `Resolver.resolvedServices` (cache) | el **`@Scope` de Dagger** (`@EncScope` DoubleCheck) o un **`SharedComponent`** a nivel de provider |
 | **Granularidad** | provider (todos sus servicios de golpe) | **servicio** (cada uno a su propio `get()`) |
 | **Tracking** | `builtFeatureCount` (por-provider) | `builtFeatureCount` identico; la laziness por-servicio se prueba con contadores de construccion en `ResolverTest` |
 
-H2 traduce `register(clazz, () -> T)` a este Resolver: el componente `@Scope` se
-crea una vez, pero `{ component.encryption() }` solo instancia `Encryption` cuando
-se pide — `Hash` queda diferido. La identidad la pone el scope, no el Resolver
-(contrato: la factory debe ser idempotente, delegar a un scope o capturar un valor).
+El contrato `services` es el **mismo** en ambos ejes (`Map<Class<*>, (Resolver) -> Any>`):
+lo único que cambia es el **modo del Resolver** (flag `lazyServices`). En H el
+Resolver invoca cada constructor una vez y cachea (es el dueño). En H2 despacha el
+constructor en cada `get()` sin memoizar: pedir `EncryptionApi` instancia
+`Encryption`, pero el constructor de `HashApi` no se invoca hasta su propio `get()`
+— queda diferido. La identidad del singleton la posee el scope del constructor, no
+el Resolver: un `@Scope` del framework (Dagger DoubleCheck) o un `SharedComponent`
+a nivel de provider (memo per-instancia que construye el componente compartido una
+sola vez para los servicios hermanos).
 
 ---
 
@@ -251,7 +256,7 @@ Para Re-Init, post-refactor los eager empatan o superan a los lazy:
 | P2 (KI-anvil Lazy) | 2,951 | Idem |
 | D (hardcoded when) | 2,540 | Logger singleton + field clear |
 | G (factory fns) | 2,275 | Idem |
-| E2 (Registry DFS) | 15,816 | Auto-Init Registry preserva catalog, recrea provisions |
+| E2 (Registry DFS) | 15,816 | Auto-Init Registry preserva catalog, recrea features |
 | N (sweet-spi+Koin) | 178,294 | Logger singleton evita reconstruir Koin container completo (-76% vs pre-refactor) |
 | H (Resolver+ServiceLoader) | 185,812 | Re-discovery de providers via ServiceLoader |
 

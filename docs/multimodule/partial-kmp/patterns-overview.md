@@ -26,8 +26,8 @@ sdk-integration BYOF.
 
 Misma arquitectura que H (ServiceLoader + FeatureProvider + Resolver DFS), pero
 las features usan **kotlin-inject** en lugar de Dagger para la inyeccion de
-dependencias interna. `KIFeatureProvider` es un marker que extiende `FeatureProvider`,
-permitiendo al `Resolver` funcionar de forma identica.
+dependencias interna. Cada provider es un `FeatureProvider` con `Flavor.KI`,
+que el wiring filtra por flavor para que el `Resolver` funcione de forma identica.
 
 kotlin-inject genera codigo Kotlin (no Java) via KSP, con menos boilerplate que
 Dagger: el Component actua tambien como Module.
@@ -45,9 +45,9 @@ object MultiModuleSdkJ : MultiModuleSdkApi {
         check(!_initialized) { "MultiModuleSdkJ already initialized." }
         resolver.init(config)
 
-        ServiceLoader.load(KIFeatureProvider::class.java).forEach { provider ->
-            resolver.register(provider)
-        }
+        ServiceLoader.load(FeatureProvider::class.java)
+            .filter { it.flavor == Flavor.KI }
+            .forEach { provider -> resolver.register(provider) }
 
         _initialized = true
     }
@@ -65,34 +65,32 @@ object MultiModuleSdkJ : MultiModuleSdkApi {
 }
 ```
 
-### Codigo del KIFeatureProvider (ejemplo: Encryption)
+### Codigo del provider KI (ejemplo: Encryption)
 
 ```kotlin
+@EncKIScope
 @Component
-abstract class KIEncComponent(
+internal abstract class KIEncComponent(
     @get:Provides val logger: SdkLogger,
 ) {
     abstract val encryption: EncryptionApi
     abstract val hash: HashApi
 
-    @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
-    @Provides fun hashApi(): HashApi = DefaultHashService()
+    @EncKIScope @Provides fun encryptionApi(): EncryptionApi = DefaultEncryptionService(logger)
+    @EncKIScope @Provides fun hashApi(): HashApi = DefaultHashService()
 }
 
-class EncKIProvider : KIFeatureProvider<EncProvisions>(EncProvisions::class.java) {
-    override val services: Map<Class<*>, (EncProvisions) -> Any> = mapOf(
-        EncryptionApi::class.java to EncProvisions::encryption,
-        HashApi::class.java to EncProvisions::hash,
+class EncKIProvider : FeatureProvider() {
+    override val flavor = Flavor.KI
+
+    // Ambos servicios salen de UN @EncKIScope KIEncComponent. El memo lo
+    // construye una vez por provider y lo comparte entre las dos factories,
+    // asi J (eager) construye el component una sola vez.
+    private val component = SharedComponent<KIEncComponent>()
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.encryption },
+        HashApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.hash },
     )
-    override fun build(resolver: Resolver): EncProvisions {
-        val component = KIEncComponent::class.create(logger = resolver.logger)
-        val enc = component.encryption
-        val hash = component.hash
-        return object : EncProvisions {
-            override fun encryption() = enc
-            override fun hash() = hash
-        }
-    }
 }
 ```
 
@@ -100,7 +98,9 @@ class EncKIProvider : KIFeatureProvider<EncProvisions>(EncProvisions::class.java
 
 ```kotlin
 // Esta linea es JVM-only:
-ServiceLoader.load(KIFeatureProvider::class.java).forEach { provider -> ... }
+ServiceLoader.load(FeatureProvider::class.java)
+    .filter { it.flavor == Flavor.KI }
+    .forEach { provider -> ... }
 ```
 
 kotlin-inject soporta todos los targets de Kotlin. El problema es exclusivamente
@@ -119,7 +119,7 @@ kotlin-inject soporta todos los targets de Kotlin. El problema es exclusivamente
 - **Init lento.** 112,216 ns por ServiceLoader + Resolver overhead.
 - **ServiceLoader JVM-only.** No compila para iOS/macOS/WASM.
 - **Errores parcialmente runtime.** Dependencias entre providers solo se validan en runtime; los ciclos se reportan como `CircularDependencyException` en el primer `get()` (ver [exception-hierarchy.md](../../shared/exception-hierarchy.md)).
-- **Boilerplate de adaptacion.** Cada provider necesita un `object : XxxProvisions` wrapper.
+- **Wiring de servicios manual.** Cada provider declara su `services` map a mano (una factory `provides { r -> ... }` por servicio); el grafo no se valida en compilacion.
 
 ---
 
@@ -147,7 +147,7 @@ object MultiModuleSdkL : MultiModuleSdkApi {
     private var _tracker: CreationTracker? = null
     private var _logger: SdkLogger = buildLogger()
 
-    override val builtProvisionCount: Int get() = _tracker?.count ?: 0
+    override val builtFeatureCount: Int get() = _tracker?.count ?: 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkL already initialized." }
@@ -256,7 +256,7 @@ object MultiModuleSdkM : MultiModuleSdkApi {
     private val loadLock = Any()
     private var _tracker: CreationTracker? = null
 
-    override val builtProvisionCount: Int get() = _loadedProviders.size
+    override val builtFeatureCount: Int get() = _loadedProviders.size
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkM already initialized." }
@@ -413,11 +413,11 @@ modules no cambian.
 ```kotlin
 // Antes (Partial KMP):
 import java.util.ServiceLoader
-ServiceLoader.load(KIFeatureProvider::class.java).forEach { ... }
+ServiceLoader.load(FeatureProvider::class.java).filter { it.flavor == Flavor.KI }.forEach { ... }
 
 // Despues (Full KMP):
 import dev.whyoleg.sweetspi.ServiceLoader
-ServiceLoader.load<KIFeatureProvider>().forEach { ... }
+ServiceLoader.load<FeatureProvider>().filter { it.flavor == Flavor.KI }.forEach { ... }
 ```
 
 Nota: kotlin-inject + sweet-spi no tiene un patron dedicado en este proyecto

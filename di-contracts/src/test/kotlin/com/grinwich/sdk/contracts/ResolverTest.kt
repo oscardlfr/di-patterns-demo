@@ -46,7 +46,7 @@ class ResolverTest {
      * or throw to exercise failure paths.
      */
     private class FakeProvider(
-        override val services: Set<Class<*>>,
+        keys: Set<Class<*>>,
         override val flavor: Flavor = Flavor.PURE,
         override val persistent: Boolean = false,
         private val builder: (Resolver) -> Map<Class<*>, Any> = { emptyMap() },
@@ -54,10 +54,13 @@ class ResolverTest {
         var buildCount: Int = 0
             private set
 
-        override fun build(resolver: Resolver): Map<Class<*>, Any> {
-            buildCount++
-            return builder(resolver)
-        }
+        // One memoized builder call per provider, fanned across the declared keys.
+        // Preserves the build() semantics the suite asserts: the builder runs
+        // exactly once (buildCount), can be multi-service, can cross-get, and can
+        // throw (the throw propagates out of the eager factory loop in ensureBuilt).
+        private val pass = SharedComponent<Map<Class<*>, Any>>()
+        override val services: Map<Class<*>, (Resolver) -> Any> =
+            keys.associate { k -> k to { r: Resolver -> pass { buildCount++; builder(r) }.getValue(k) } }
     }
 
     /**
@@ -73,26 +76,20 @@ class ResolverTest {
         override val persistent: Boolean = false,
     ) : FeatureProvider() {
         override val flavor = Flavor.PURE
-        override val services = setOf(ServiceA::class.java, ServiceB::class.java)
         val countA = AtomicInteger(0)
         val countB = AtomicInteger(0)
 
-        // Eager path materializes both (mirrors a non-lazy multi-service provider).
-        override fun build(resolver: Resolver): Map<Class<*>, Any> = mapOf(
-            ServiceA::class.java to ImplA().also { countA.incrementAndGet() },
-            ServiceB::class.java to ImplB().also { countB.incrementAndGet() },
+        // Each service owns its singleton via a SCOPE (the Lazy), exactly as a
+        // Dagger @Scope (DoubleCheck) would. The Resolver only dispatches
+        // { scope.value }: eager invokes both factories at build (countB == 1
+        // after get(A)); lazy dispatches one at a time (countB stays 0 until
+        // get(B)). countA/countB count real constructions inside the scope.
+        private val a = lazy { countA.incrementAndGet(); ImplA() }
+        private val b = lazy { countB.incrementAndGet(); ImplB() }
+        override val services = mapOf<Class<*>, (Resolver) -> Any>(
+            ServiceA::class.java to { a.value },
+            ServiceB::class.java to { b.value },
         )
-
-        // Lazy path: each service is built once and memoized by its SCOPE (the
-        // Lazy below). The Resolver only dispatches through { scope.value }.
-        override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> {
-            val a = lazy { countA.incrementAndGet(); ImplA() }
-            val b = lazy { countB.incrementAndGet(); ImplB() }
-            return mapOf(
-                ServiceA::class.java to { a.value },
-                ServiceB::class.java to { b.value },
-            )
-        }
     }
 
     // ------------------------------------------------------------------ //
@@ -104,7 +101,7 @@ class ResolverTest {
         val resolver = Resolver()
         val instance = ImplA()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to instance) },
         )
         resolver.register(provider)
@@ -117,7 +114,7 @@ class ResolverTest {
     fun `second get() is served from the cache without rebuilding`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
@@ -134,12 +131,12 @@ class ResolverTest {
         val resolver = Resolver()
         val aImpl = ImplA()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to aImpl) },
         )
         val bImpl = ImplB()
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 // B explicitly depends on A
                 r.get(ServiceA::class.java)
@@ -182,14 +179,14 @@ class ResolverTest {
         lateinit var providerA: FakeProvider
         lateinit var providerB: FakeProvider
         providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -207,7 +204,7 @@ class ResolverTest {
     fun `detects self-dependency cycle`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceA::class.java to ImplA())
@@ -224,21 +221,21 @@ class ResolverTest {
     fun `detects three-node cycle A-B-C-A`() {
         val resolver = Resolver()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceC::class.java)
                 mapOf(ServiceB::class.java to ImplB())
             },
         )
         val providerC = FakeProvider(
-            services = setOf(ServiceC::class.java),
+            keys = setOf(ServiceC::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceC::class.java to ImplC())
@@ -261,14 +258,14 @@ class ResolverTest {
         // domain exception", not wall-clock speed.
         val resolver = Resolver()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -296,7 +293,7 @@ class ResolverTest {
         val resolver = Resolver()
         val cause = RuntimeException("boom")
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { throw cause },
         )
         resolver.register(provider)
@@ -311,7 +308,7 @@ class ResolverTest {
     fun `subsequent resolution after build failure throws ProviderAlreadyFailedException`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { throw RuntimeException("boom") },
         )
         resolver.register(provider)
@@ -331,7 +328,7 @@ class ResolverTest {
         val resolver = Resolver()
         var failNext = true
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = {
                 if (failNext) throw RuntimeException("boom")
                 mapOf(ServiceA::class.java to ImplA())
@@ -346,7 +343,7 @@ class ResolverTest {
         // Re-register, since non-persistent providers do not survive clear()
         failNext = false
         val secondProvider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(secondProvider)
@@ -360,18 +357,22 @@ class ResolverTest {
     // ------------------------------------------------------------------ //
 
     @Test
-    fun `throws ServiceNotAvailableException when build() omits a declared service`() {
+    fun `declared service the builder never produces surfaces as ProviderBuildException`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java, ServiceB::class.java),
+            keys = setOf(ServiceA::class.java, ServiceB::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) }, // ServiceB missing
         )
         resolver.register(provider)
 
-        val ex = assertThrows(ServiceNotAvailableException::class.java) {
+        // Under the unified contract each declared key has its own constructor;
+        // a key the builder never produces fails when that constructor runs
+        // (NoSuchElementException), wrapped as ProviderBuildException. There is no
+        // longer a separate "declared in the Set but absent from the build map"
+        // state for the Resolver to report as ServiceNotAvailableException.
+        assertThrows(ProviderBuildException::class.java) {
             resolver.get(ServiceB::class.java)
         }
-        assertTrue(ex.message!!.contains("ServiceB"))
     }
 
     // ------------------------------------------------------------------ //
@@ -382,7 +383,7 @@ class ResolverTest {
     fun `throws ServiceCastException when build() publishes an incompatible type`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             // Map value is not a ServiceA — simulates a misconfigured provider.
             builder = { mapOf(ServiceA::class.java to ImplB()) },
         )
@@ -401,7 +402,7 @@ class ResolverTest {
     fun `persistent providers survive clear and are not rebuilt`() {
         val resolver = Resolver()
         val persistent = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             persistent = true,
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
@@ -419,7 +420,7 @@ class ResolverTest {
     fun `non-persistent providers are dropped on clear`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
@@ -436,11 +437,11 @@ class ResolverTest {
     fun `builtFeatureCount excludes persistent providers`() {
         val resolver = Resolver()
         val nonPersistent = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val persistent = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             persistent = true,
             builder = { mapOf(ServiceB::class.java to ImplB()) },
         )
@@ -463,7 +464,7 @@ class ResolverTest {
         val invocations = AtomicInteger(0)
         val barrier = CountDownLatch(1)
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = {
                 invocations.incrementAndGet()
                 // Widen the window during which other threads can race.
@@ -495,11 +496,11 @@ class ResolverTest {
         val first = Resolver()
         val second = Resolver()
         val providerFirst = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val providerSecond = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         first.register(providerFirst)
@@ -519,14 +520,14 @@ class ResolverTest {
     fun `unrelated providers resolve normally after a cycle is thrown elsewhere`() {
         val resolver = Resolver()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -534,7 +535,7 @@ class ResolverTest {
         )
         val cImpl = ImplC()
         val providerC = FakeProvider(
-            services = setOf(ServiceC::class.java),
+            keys = setOf(ServiceC::class.java),
             builder = { mapOf(ServiceC::class.java to cImpl) },
         )
         resolver.register(providerA)
@@ -555,14 +556,14 @@ class ResolverTest {
     fun `cycle does not mark participants as failed — only structural retries re-throw the cycle`() {
         val resolver = Resolver()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -585,11 +586,11 @@ class ResolverTest {
     fun `unrelated providers resolve normally after a sibling fails to build`() {
         val resolver = Resolver()
         val failing = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { throw RuntimeException("boom") },
         )
         val healthy = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { mapOf(ServiceB::class.java to ImplB()) },
         )
         resolver.register(failing)
@@ -605,11 +606,11 @@ class ResolverTest {
     fun `dependent provider surfaces the downstream failure without being marked failed itself`() {
         val resolver = Resolver()
         val broken = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { throw RuntimeException("boom") },
         )
         val dependant = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -638,28 +639,28 @@ class ResolverTest {
         // A → B → C → D → B (A is not part of the cycle but triggers it)
         val resolver = Resolver()
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceC::class.java)
                 mapOf(ServiceB::class.java to ImplB())
             },
         )
         val providerC = FakeProvider(
-            services = setOf(ServiceC::class.java),
+            keys = setOf(ServiceC::class.java),
             builder = { r ->
                 r.get(ServiceD::class.java)
                 mapOf(ServiceC::class.java to ImplC())
             },
         )
         val providerD = FakeProvider(
-            services = setOf(ServiceD::class.java),
+            keys = setOf(ServiceD::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java) // closes cycle at B, not A
                 mapOf(ServiceD::class.java to ImplD())
@@ -679,7 +680,7 @@ class ResolverTest {
     fun `persistent provider caught in a cycle is still reported as cycle`() {
         val resolver = Resolver()
         val persistent = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             persistent = true,
             builder = { r ->
                 r.get(ServiceB::class.java)
@@ -687,7 +688,7 @@ class ResolverTest {
             },
         )
         val partner = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -705,7 +706,7 @@ class ResolverTest {
     fun `provider with empty services registers without effect`() {
         val resolver = Resolver()
         val empty = FakeProvider(
-            services = emptySet(),
+            keys = emptySet(),
             builder = { emptyMap() },
         )
         resolver.register(empty)
@@ -721,11 +722,11 @@ class ResolverTest {
     fun `second provider claiming an already registered service throws ServiceOverrideException`() {
         val resolver = Resolver()
         val first = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val second = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(first)
@@ -747,7 +748,7 @@ class ResolverTest {
     fun `re-registering the same provider instance is idempotent`() {
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
@@ -767,7 +768,7 @@ class ResolverTest {
             allowlist = ProviderAllowlist.strict(approved = emptySet()),
         )
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val ex = assertThrows(
@@ -782,7 +783,7 @@ class ResolverTest {
     @Test
     fun `strict allowlist accepts providers whose FQN is on the list`() {
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val resolver = Resolver(
@@ -796,7 +797,7 @@ class ResolverTest {
     fun `OPEN allowlist accepts every provider regardless of FQN`() {
         val resolver = Resolver(allowlist = ProviderAllowlist.OPEN)
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
@@ -809,7 +810,7 @@ class ResolverTest {
         // (tests, demo wirings) are not forced to migrate.
         val resolver = Resolver()
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
@@ -824,7 +825,7 @@ class ResolverTest {
         // before the override check, so callers see the most specific
         // root cause.
         val approved = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         val resolver = Resolver(
@@ -834,9 +835,9 @@ class ResolverTest {
 
         val attacker = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = setOf(ServiceA::class.java)
-            override fun build(resolver: Resolver) =
-                mapOf<Class<*>, Any>(ServiceA::class.java to ImplA())
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { ImplA() },
+            )
         }
         assertThrows(
             com.grinwich.sdk.contracts.error.UnapprovedProviderException::class.java,
@@ -925,11 +926,11 @@ class ResolverTest {
         val resolver = Resolver(lazyServices = true)
         val provider = object : FeatureProvider() {
             override val flavor = Flavor.PURE
-            override val services = setOf(ServiceA::class.java)
-            override fun build(resolver: Resolver): Map<Class<*>, Any> =
-                mapOf(ServiceA::class.java to ImplA())
-            override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> =
-                mapOf(ServiceA::class.java to { ImplA() }) // raw ctor — not scoped
+            // Raw ctor per dispatch — NOT scoped. In lazy mode each get() builds a
+            // fresh instance, proving the Resolver imposes no singleton.
+            override val services = mapOf<Class<*>, (Resolver) -> Any>(
+                ServiceA::class.java to { ImplA() },
+            )
         }
         resolver.register(provider)
 
@@ -977,19 +978,22 @@ class ResolverTest {
 
     @Test
     fun `lazy mode still detects cross-provider cycles`() {
-        // FakeProvider only overrides build(); the default buildLazy delegates
-        // to it, so the cross-get that closes the cycle still happens during
-        // ensureBuilt and is caught.
+        // In lazy mode a provider's cross-deps resolve at first dispatch, after
+        // ensureBuilt has left buildingProviders — so this A↔B cycle recurses
+        // through the deferred factories rather than tripping the build-lock
+        // guard. The Resolver's dispatch boundary converts the resulting
+        // StackOverflowError into the typed CircularDependencyException (eager
+        // mode still catches such cycles natively, under the lock).
         val resolver = Resolver(lazyServices = true)
         val providerA = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { r ->
                 r.get(ServiceB::class.java)
                 mapOf(ServiceA::class.java to ImplA())
             },
         )
         val providerB = FakeProvider(
-            services = setOf(ServiceB::class.java),
+            keys = setOf(ServiceB::class.java),
             builder = { r ->
                 r.get(ServiceA::class.java)
                 mapOf(ServiceB::class.java to ImplB())
@@ -1033,15 +1037,15 @@ class ResolverTest {
     }
 
     @Test
-    fun `lazy mode falls back to build() for providers that do not override buildLazy`() {
+    fun `lazy mode dispatches a single-service provider on first get`() {
         val resolver = Resolver(lazyServices = true)
         val provider = FakeProvider(
-            services = setOf(ServiceA::class.java),
+            keys = setOf(ServiceA::class.java),
             builder = { mapOf(ServiceA::class.java to ImplA()) },
         )
         resolver.register(provider)
 
         assertTrue(resolver.get(ServiceA::class.java) is ImplA)
-        assertEquals("default buildLazy delegates to build() once", 1, provider.buildCount)
+        assertEquals("the builder runs exactly once", 1, provider.buildCount)
     }
 }

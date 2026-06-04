@@ -4,7 +4,7 @@ import com.grinwich.sdk.api.AnalyticsApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
 import me.tatarka.inject.annotations.Scope
@@ -26,10 +26,11 @@ internal abstract class KIAnaComponent(
 /** Analytics provider with flavor [Flavor.KI]. Consumed by pattern J. */
 class AnaKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(AnalyticsApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KIAnaComponent::class.create(logger = resolver.get(SdkLogger::class.java))
-        return mapOf(AnalyticsApi::class.java to component.analytics)
-    }
+    // Consumed only by eager pattern J (the Resolver caches), so no provider memo.
+    override val services = mapOf(
+        AnalyticsApi::class.java provides { r ->
+            KIAnaComponent::class.create(logger = r.get(SdkLogger::class.java)).analytics
+        },
+    )
 }

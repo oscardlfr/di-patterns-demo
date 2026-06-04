@@ -5,18 +5,17 @@ import com.grinwich.sdk.api.EncryptionApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 
-/** Auth provider with flavor [Flavor.PURE]. Consumed by pattern I. */
+/** Auth provider with flavor [Flavor.PURE]. Consumed by pattern I (eager). */
 class AuthPureProvider : FeatureProvider() {
     override val flavor = Flavor.PURE
-    override val services = setOf(AuthApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val auth = DefaultAuthService(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to auth)
-    }
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            DefaultAuthService(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    )
 }

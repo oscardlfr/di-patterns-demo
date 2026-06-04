@@ -28,10 +28,11 @@ completa de Q y Q2. El detalle de benchmarks de H2 vive en
 
 ### Pattern D -- Component Dependencies (sdk-wiring)
 
-Cada feature tiene su `DaggerComponent` con `dependencies = [ProvisionInterface::class]`.
-El wiring module conecta todos los Components manualmente via funciones `ensure*()`
-con when-blocks. Lazy init real: cada Component se crea on-demand con cascada
-de dependencias.
+Conceptualmente, D ilustra la técnica Dagger de *component-dependencies* (un
+`@Component` que declara `dependencies=[contrato]`). El baseline real (`MultiModuleSdk`)
+la implementa pragmáticamente: funciones factory que encapsulan un `DaggerComponent`
+interno + campos cacheados + `when`-dispatch en el facade. Lazy init real: cada
+servicio se crea on-demand via `ensure*()` con cascada de dependencias.
 
 - **Discovery:** Manual (when-block en el facade)
 - **Escala:** No escala a 50+ (`ensure*()` crece por feature Y `when` del facade crece por API -- mismo problema de facade que O/O2/P/P2/Q/Q2)
@@ -39,7 +40,7 @@ de dependencias.
 
 ### Pattern E2 -- Auto-Init Registry (wiring-e2)
 
-Un `AutoProvisionRegistry` cataloga `AutoProvisionEntry` en init (HashMap puts)
+Un `AutoServiceRegistry` cataloga `AutoServiceEntry` en init (HashMap puts)
 y construye Components on-demand via DFS recursivo en `get<T>()`. El facade es
 casi inmutable: anadir modulo = 1 linea en `allEntries()`.
 
@@ -50,8 +51,8 @@ casi inmutable: anadir modulo = 1 linea en `allEntries()`.
 ### Pattern G -- Factory Functions (wiring-g)
 
 Identico a D, pero cada feature-impl expone una funcion factory publica
-(`buildXxxProvisions(deps)`) que encapsula la creacion del `DaggerComponent`.
-El Component queda `internal`. Mismo patron lazy `ensure*()`.
+(`buildXxxBundle(deps)` / `buildXxxService(deps)`) que encapsula la creacion del
+`DaggerComponent`. El Component queda `internal`. Mismo patron lazy `ensure*()`.
 
 - **Discovery:** Manual (factory functions)
 - **Escala:** No escala a 50+ (`ensure*()` crece por feature Y `when` del facade crece por API -- mismo problema de facade que O/O2/P/P2/Q/Q2)
@@ -93,8 +94,8 @@ cuesta mas que construirlo), y H es mas simple. Detalle en
 ### Pattern I -- Pure (zero DI framework) (wiring-i)
 
 Misma arquitectura que H (ServiceLoader + Resolver DFS), pero las features se
-construyen sin ningun framework DI. Cada `PureFeatureProvider` crea servicios
-directamente via constructores Kotlin.
+construyen sin ningun framework DI. Cada provider es un `FeatureProvider` con
+`Flavor.PURE` que crea servicios directamente via constructores Kotlin.
 
 - **Discovery:** ServiceLoader
 - **Escala:** Si (zero edicion del wiring)
@@ -167,7 +168,7 @@ object MultiModuleSdkQ : MultiModuleSdkApi {
     private var _logger: SdkLogger = buildLogger()
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = if (_initialized) 5 else 0
+    override val builtFeatureCount: Int get() = if (_initialized) 5 else 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkQ already initialized." }
@@ -291,7 +292,7 @@ object MultiModuleSdkQ2 : MultiModuleSdkApi {
     private var _logger: SdkLogger = buildLogger()
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = _tracker?.count ?: 0
+    override val builtFeatureCount: Int get() = _tracker?.count ?: 0
 
     override fun init(context: Context, config: SdkConfig) {
         check(!_initialized) { "MultiModuleSdkQ2 already initialized." }

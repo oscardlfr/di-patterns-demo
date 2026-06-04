@@ -123,21 +123,9 @@ class H2ComparisonBenchmark {
 
     private class HeavyMultiProvider : FeatureProvider() {
         override val flavor = Flavor.PURE // registered directly; flavor unused
-        override val services = setOf(
-            HeavySvc0::class.java, HeavySvc1::class.java, HeavySvc2::class.java,
-            HeavySvc3::class.java, HeavySvc4::class.java, HeavySvc5::class.java,
-        )
-
-        override fun build(resolver: Resolver): Map<Class<*>, Any> = mapOf(
-            HeavySvc0::class.java to HeavyImpl0(),
-            HeavySvc1::class.java to HeavyImpl1(),
-            HeavySvc2::class.java to HeavyImpl2(),
-            HeavySvc3::class.java to HeavyImpl3(),
-            HeavySvc4::class.java to HeavyImpl4(),
-            HeavySvc5::class.java to HeavyImpl5(),
-        )
-
-        override fun buildLazy(resolver: Resolver): Map<Class<*>, () -> Any> = mapOf(
+        // 6 independent services (no shared component). Eager invokes all 6 (the
+        // H baseline); lazy dispatches one per get() — heavyPartial builds only 1.
+        override val services = mapOf<Class<*>, (Resolver) -> Any>(
             HeavySvc0::class.java to { HeavyImpl0() },
             HeavySvc1::class.java to { HeavyImpl1() },
             HeavySvc2::class.java to { HeavyImpl2() },

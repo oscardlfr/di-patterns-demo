@@ -178,7 +178,7 @@ para descubrimiento KMP. FeatureProviders descubiertos via `@ServiceProvider`.
 
 **Pros:**
 - Arquitectura probada: 35 tests, 10K ciclos, 100 threads, zero leaks
-- DFS lazy genuino: builtProvisionCount == 0 tras init
+- DFS lazy genuino: builtFeatureCount == 0 tras init
 - Thread-safe: synchronized + ConcurrentHashMap
 - Control total del codigo: sin dependencia en framework externo para DI
 - **Facade inmutable nativo**: a diferencia de O2/P2, el dispatcher `get<T>(Class)` no

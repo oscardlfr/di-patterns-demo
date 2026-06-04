@@ -120,44 +120,47 @@ fun buildEncBundle(logger: SdkLogger): EncBundle =
   `ServiceRegistry`/`AutoServiceRegistry` resuelve dependencias automaticamente.
 - **G**: factory functions directas (`buildEncBundle`, `buildAuthService`) con cache
   `@Volatile` en el wiring.
-- **H/I/J/K**: `FeatureProvider.build(resolver)` llama `resolver.get(EncryptionApi::class.java)`
-  — el DFS del Resolver resuelve providers implicitamente.
+- **H/I/J/K**: el constructor por-servicio de `FeatureProvider.services` llama
+  `resolver.get(EncryptionApi::class.java)` — el DFS del Resolver resuelve providers
+  implicitamente.
 
 ### Pattern H -- FeatureProvider (Flavor.DAGGER) + DFS Resolver
 
 ```kotlin
 class AuthProvider : FeatureProvider() {
     override val flavor = Flavor.DAGGER
-    override val services = setOf(AuthApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val auth = buildAuthService(
-            encryption = resolver.get(EncryptionApi::class.java),  // DFS auto-build
-            logger = resolver.get(SdkLogger::class.java),          // DFS auto-build
-        )
-        return mapOf(AuthApi::class.java to auth)
-    }
+    // buildAuthService() crea un componente fresco por llamada; el memo lo
+    // construye 1 vez por instancia de provider (la identidad la posee @AuthScope).
+    private val auth = SharedComponent<AuthApi>()
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            auth { buildAuthService(
+                encryption = r.get(EncryptionApi::class.java),  // DFS auto-build
+                logger = r.get(SdkLogger::class.java),          // DFS auto-build
+            ) }
+        },
+    )
 }
 ```
 
-El resolver construye la cadena automaticamente: `get<AuthApi>()` -> `AuthProvider.build()` ->
-`resolver.get(EncryptionApi)` -> `EncProvider.build()` (devuelve mapa con EncryptionApi + HashApi
-del mismo Component Dagger).
+El resolver construye la cadena automaticamente: `get<AuthApi>()` -> constructor de
+`AuthApi` en `AuthProvider.services` -> `resolver.get(EncryptionApi)` -> constructor de
+`EncProvider.services` (el componente `@EncScope` publica EncryptionApi + HashApi).
 
 ### Pattern I -- FeatureProvider (Flavor.PURE, zero DI framework)
 
 ```kotlin
 class AuthPureProvider : FeatureProvider() {
     override val flavor = Flavor.PURE
-    override val services = setOf(AuthApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val auth = DefaultAuthService(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to auth)
-    }
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            DefaultAuthService(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    )
 }
 ```
 
@@ -179,15 +182,14 @@ internal abstract class KIAuthComponent(
 
 class AuthKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(AuthApi::class.java)
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KIAuthComponent::class.create(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to component.auth)
-    }
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            KIAuthComponent::class.create(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            ).auth
+        },
+    )
 }
 ```
 
@@ -271,7 +273,7 @@ otros feature-impl.
 |--------|----------------------------------|
 | D / sdk-wiring | Wiring cachea `_enc: EncBundle?`, `_auth: AuthApi?`, ... + llama factories publicas con `ensureXxx()` manual |
 | E | `ServiceEntry` con `featureId = EncFeatureId::class.java` marker + topological sort |
-| E2 | `AutoServiceEntry` con `serviceClasses` upfront + DFS on-demand |
+| E2 | `AutoServiceEntry` con `services` map (claves upfront) + DFS on-demand |
 | G | Factory functions publicas (`buildEncBundle(logger)`, `buildAuthService(enc, logger)`) con cache `@Volatile` en el wiring |
 | H | `EncProvider : FeatureProvider() { flavor = DAGGER }` — wiring filtra ServiceLoader por flavor |
 | I | `EncPureProvider : FeatureProvider() { flavor = PURE }` — mismo Resolver que H |
@@ -294,8 +296,8 @@ otros feature-impl.
 | **E2** (multi) | Automatico | `dependencies=[...]` + DFS on-demand | 1 linea por feature en `allEntries()`; facade inmutable via registry |
 | **G** (multi) | Automatico | Factory functions + provision interfaces | `ensure*()` crecen por feature + `when` en facade |
 | **H** (multi) | Automatico | FeatureProviders + DFS resolver | ~3.5x init overhead; facade inmutable via resolver |
-| **I** (multi) | Automatico | PureFeatureProviders + DFS resolver | Zero compile-time safety; facade inmutable |
-| **J** (multi) | Automatico | KIFeatureProviders + DFS resolver | KSP overhead, = H; facade inmutable |
+| **I** (multi) | Automatico | FeatureProviders (Flavor.PURE) + DFS resolver | Zero compile-time safety; facade inmutable |
+| **J** (multi) | Automatico | FeatureProviders (Flavor.KI) + DFS resolver | KSP overhead, = H; facade inmutable |
 | **K** (multi) | Automatico | FeatureProviders via AndroidManifest + DFS resolver | IPC overhead (PackageManager); facade inmutable |
 | **L** (multi) | Automatico | Koin modules via ServiceLoader + `get()` | ServiceLoader es JVM-only; facade inmutable via koin.get |
 | **M** (multi) | Automatico | Koin modules listados manualmente + `get()` | Modulos crecen linealmente; facade inmutable |

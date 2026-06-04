@@ -40,12 +40,12 @@ Total: 35 tests (12 benchmarks + 9 memoria + 14 stress y concurrencia). Todos pa
 | | stress_selective | 126,101 ns | Init + 1 feature + shutdown |
 | | stress_reInit | 279,199 ns | Two full cycles |
 | | stress_incremental | 133,919 ns | 6 features one by one |
-| **Memoria** | initOnly | OK | builtProvisionCount == 0 after init |
-| | getEnc | OK | builtProvisionCount == 3 after get(Enc) |
-| | getAna | OK | builtProvisionCount == 3 after get(Ana) |
-| | getSync | OK | builtProvisionCount == 6 after get(Sync) |
-| | fullGraph | OK | builtProvisionCount == 7 |
-| | shutdown | OK | builtProvisionCount == 0 after shutdown |
+| **Memoria** | initOnly | OK | builtFeatureCount == 0 after init |
+| | getEnc | OK | builtFeatureCount == 1 after get(Enc) |
+| | getAna | OK | builtFeatureCount == 1 after get(Ana) |
+| | getSync | OK | builtFeatureCount == 5 after get(Sync) |
+| | fullGraph | OK | builtFeatureCount == 6 |
+| | shutdown | OK | builtFeatureCount == 0 after shutdown |
 | | freshInstances | OK | assertNotSame(enc1, enc2) after reinit |
 | | leakDetection | OK | delta heap < 2,048 KB in 1,000 cycles |
 | | heapFootprint | OK | Comparative heap measurement (logcat, no assert) |
@@ -99,14 +99,13 @@ de resolvedServices. 202 ns es el costo de un get() + cast.
 **lazyInit noDeps** | 1,278 ns
 ```
 1. sdk.get(AnalyticsApi::class.java)
-2. Resolver: serviceIndex[AnalyticsApi] -> AnaProvisions
-3. ensureBuilt(AnaProvisions):
-   a. ensureBuilt(CoreProvisions) -> construye Core (sin deps propias)
-   b. resolver.logger -> ensureBuilt(ObservabilityProvisions)
-   c. AnaProvider.build(resolver) -> DaggerAnaComponent.builder()...build()
-4. Cachea AnaProvisions + servicios en ConcurrentHashMap
+2. Resolver: serviceIndex[AnalyticsApi] -> AnaProvider
+3. ensureBuilt(AnaProvider):
+   a. factory(AnalyticsApi) -> buildAnalyticsService(r.get(SdkLogger))
+   b. r.get(SdkLogger) -> ensureBuilt(ObservabilityProvider)  (persistente, no se cuenta)
+4. Cachea AnalyticsApi en resolvedServices (ConcurrentHashMap)
 ```
-Analytics no tiene cross-deps con Auth, Storage ni Sync. Solo necesita Core y Logger.
+Analytics no tiene cross-deps con Auth, Storage ni Sync. Solo necesita el logger.
 1,278 ns mide construir un feature aislado con su DFS minimo.
 
 ---
@@ -114,22 +113,23 @@ Analytics no tiene cross-deps con Auth, Storage ni Sync. Solo necesita Core y Lo
 **lazyInit cascade** | 3,892 ns
 ```
 1. sdk.get(SyncApi::class.java)
-2. Resolver: serviceIndex[SyncApi] -> SynProvisions
-3. ensureBuilt(SynProvisions):
-   a. SynProvider.build() llama:
-      - resolver.provision(AuthProvisions) -> DFS nivel 2
-        - AuthProvider.build() llama resolver.provision(EncProvisions) -> DFS nivel 3
-          - EncProvider.build() llama resolver.provision(CoreProvisions) -> DFS nivel 4
-            - CoreProvider.build() -> CONSTRUYE Core (fondo)
-          - CONSTRUYE Enc
-        - CONSTRUYE Auth
-      - resolver.provision(StorProvisions) -> DFS nivel 2
-        - StorProvider.build() -> Enc y Core ya cacheados -> CONSTRUYE Stor
-      - resolver.provision(EncProvisions) -> ya cacheado -> skip
-   b. CONSTRUYE Syn
+2. Resolver: serviceIndex[SyncApi] -> SynProvider
+3. ensureBuilt(SynProvider) -> factory(SyncApi) pide sus deps via r.get(...):
+   a. r.get(AuthApi) -> ensureBuilt(AuthProvider) -> DFS nivel 2
+      - factory(AuthApi) pide r.get(EncryptionApi) -> ensureBuilt(EncProvider) -> DFS nivel 3
+        - factory(EncryptionApi) pide r.get(SdkLogger) (persistente, no se cuenta)
+        - CONSTRUYE Enc                              <- fondo del DFS
+      - CONSTRUYE Auth
+   b. r.get(StorageApi) -> ensureBuilt(StorProvider) -> DFS nivel 2
+      - pide r.get(Context)/r.get(SdkConfig) -> SyntheticFeatureProvider
+      - Enc ya cacheado, r.get(HashApi) lo extrae del mismo componente @EncScope
+      - CONSTRUYE Stor
+   c. r.get(EncryptionApi) -> ya cacheado -> skip
+   d. CONSTRUYE Syn
 ```
-La cascada mas profunda del grafo: 4 niveles de DFS recursivo. Construye 6 provisions
-(Core, Observability, Enc, Auth, Stor, Syn). 3,892 ns para todo el arbol.
+La cascada mas profunda del grafo: 3 niveles de DFS recursivo. Construye 5 features
+no-persistentes (Enc, Auth, Stor, Syn + el Synthetic de Context/SdkConfig). El logger
+(Observability, persistente) y Core (provider vacio) no cuentan. 3,892 ns para todo el arbol.
 
 ---
 
@@ -230,11 +230,11 @@ individuales. Verifica que no hay degradacion entre ciclos.
 **stress_incremental** | 85,365 ns
 ```
 1. sdk.init(context, config)
-2. sdk.get(EncryptionApi)    -- 3 provisions (Obs+Core+Enc)
+2. sdk.get(EncryptionApi)    -- 1 feature (Enc; el logger es persistente y no se cuenta)
 3. sdk.get(AuthApi)          -- +1 (Auth, Enc ya cacheado)
-4. sdk.get(SecureStorageApi) -- +1 (Stor, Enc ya cacheado)
-5. sdk.get(AnalyticsApi)     -- +0 (Ana, Core ya cacheado)
-6. sdk.get(SyncApi)          -- +0 (Syn, deps ya cacheadas)
+4. sdk.get(SecureStorageApi) -- +2 (Stor + Synthetic de Context/SdkConfig, Enc ya cacheado)
+5. sdk.get(AnalyticsApi)     -- +1 (Ana, solo depende del logger)
+6. sdk.get(SyncApi)          -- +1 (Syn, sus deps Auth/Stor/Enc ya cacheadas)
 7. sdk.get(HashApi)          -- +0 (Enc ya construido, HashApi ya extraido)
 ```
 Construir las 6 features una a una. Cada get() solo construye lo que falta gracias al cache.
@@ -245,87 +245,95 @@ sus dependencias ya construidas.
 
 ### 2.2 Memoria (9 tests) -- MemoryBehaviorTest
 
-Conteo de provisions construidas en cada etapa -- verifica que el grafo es genuinamente lazy.
+Conteo **por-provider** de features no-persistentes construidos en cada etapa
+(`builtFeatureCount`) -- verifica que el grafo es genuinamente lazy. El logger
+(Observability) es `persistent = true` y NUNCA se cuenta.
 
-| Etapa | Provisions construidas | Que paso |
+| Etapa | `builtFeatureCount` | Que paso |
 |-------|----------------------|----------|
 | afterInit | 0 | `init()` solo registra providers en el Resolver. No construye nada |
-| afterEnc | 3 | `get<EncryptionApi>()` construye: Observability + Core + Enc |
-| afterAna | 3 | `get<AnalyticsApi>()` reutiliza Observability+Core, construye Ana. Pero ya habia 3 |
-| afterSync | 6 | `get<SyncApi>()` construye cascada: Auth + Stor + Syn (Enc ya cacheado) |
-| fullGraph | 7 | Todas las provisions construidas (6 features + 1 Observability) |
+| afterEnc | 1 | `get<EncryptionApi>()` construye solo Enc; el logger es persistente y no se cuenta, y Enc no depende de Core en el grafo actual |
+| afterAna | 1 | `get<AnalyticsApi>()` construye solo Ana (depende unicamente del logger) |
+| afterSync | 5 | `get<SyncApi>()` construye cascada: Enc + Auth + Stor + Syn + el Synthetic de Context/SdkConfig |
+| fullGraph | 6 | Los 6 features no-persistentes: Enc + Auth + Stor + Syn + Ana + Synthetic |
 
-**Observacion:** H construye ObservabilityProvisions como provision adicional (fullGraph = 7 vs 6 en D/G)
-porque el logger se descubre via ServiceLoader como un provider mas, no se inyecta como parametro.
+**Observacion:** el logger (Observability) tiene `persistent = true`, asi que sobrevive a
+`shutdown()` y NUNCA entra en `builtFeatureCount`. El conteo es **por-provider**: un provider
+cuenta una vez aunque exponga varios servicios (`Enc` publica `EncryptionApi` + `HashApi` desde
+un mismo componente `@EncScope` y cuenta como 1). En el grafo actual `Enc` no depende de Core
+(solo del logger), por eso `get(Enc)` cuenta 1, no 3.
 
 **Laziness confirmada:** Pedir solo EncryptionApi no construye Auth, Storage, Analytics ni Sync.
 
 ---
 
-**initOnly_H** | Criterio: `builtProvisionCount == 0` | Resultado: 0 provisions -- OK
+**initOnly_H** | Criterio: `builtFeatureCount == 0` | Resultado: 0 features -- OK
 ```
 1. sdk.init(context, config)
-2. assert builtProvisionCount == 0
+2. assert builtFeatureCount == 0
 ```
 ServiceLoader escanea y registra los FeatureProviders en el Resolver, pero NO construye nada.
-El Resolver solo almacena las clases de los providers en un ConcurrentHashMap. Resultado: 0 provisions.
+El Resolver solo almacena las clases de los providers en un ConcurrentHashMap. Resultado: 0 features.
 
 ---
 
-**getEnc_H** | Criterio: `builtProvisionCount == 3` | Resultado: 3 provisions -- OK
+**getEnc_H** | Criterio: `builtFeatureCount == 1` | Resultado: 1 feature -- OK
 ```
 1. sdk.init(context, config)
 2. sdk.get(EncryptionApi::class.java)
-3. assert builtProvisionCount == 3  (Observability + Core + Enc)
+3. assert builtFeatureCount == 1  (Enc; el logger es persistente y no se cuenta, y Enc no depende de Core en el grafo actual)
 ```
-El DFS resuelve: EncProvider.build() -> resolver.provision(CoreProvisions) -> CoreProvider.build()
-+ resolver.logger -> ObservabilityProvider.build(). Auth, Storage, Analytics y Sync NO se construyen.
+La factory de `EncryptionApi` solo pide `r.get(SdkLogger)` (logger persistente, no contado) y
+construye el componente `@EncScope`. Core es un provider vacio en el grafo actual; Auth, Storage,
+Analytics y Sync NO se construyen.
 
 ---
 
-**getAna_H** | Criterio: `builtProvisionCount == 3` | Resultado: 3 provisions -- OK
+**getAna_H** | Criterio: `builtFeatureCount == 1` | Resultado: 1 feature -- OK
 ```
 1. sdk.init(context, config)
 2. sdk.get(AnalyticsApi::class.java)
-3. assert builtProvisionCount == 3  (Observability + Core + Ana)
+3. assert builtFeatureCount == 1  (Ana; el logger es persistente y no se cuenta)
 ```
-Analytics solo depende de Core y Logger. No dispara la cascada de Auth/Storage/Sync.
+Analytics solo depende del logger (persistente, no contado). No dispara la cascada de Auth/Storage/Sync.
 
 ---
 
-**getSync_H** | Criterio: `builtProvisionCount == 6` | Resultado: 6 provisions -- OK
+**getSync_H** | Criterio: `builtFeatureCount == 5` | Resultado: 5 features -- OK
 ```
 1. sdk.init(context, config)
 2. sdk.get(SyncApi::class.java)
-3. assert builtProvisionCount == 6  (Obs + Core + Enc + Auth + Stor + Syn)
+3. assert builtFeatureCount == 5  (Enc + Auth + Stor + Syn + Synthetic; el logger persistente no se cuenta)
 ```
-SynProvider.build() llama resolver.provision(AuthProvisions) + resolver.provision(StorProvisions)
-+ resolver.provision(EncProvisions). Cada uno dispara su propio DFS. Analytics NO se construye
-porque Sync no depende de ella.
+La factory de `SyncApi` pide `r.get(AuthApi)` + `r.get(StorageApi)` + `r.get(EncryptionApi)`.
+Cada uno dispara su propio DFS; `Stor` ademas pide Context/SdkConfig al SyntheticFeatureProvider
+(que cuenta como feature no-persistente). Analytics NO se construye porque Sync no depende de ella.
 
 ---
 
-**fullGraph_H** | Criterio: `builtProvisionCount == 7` | Resultado: 7 provisions -- OK
+**fullGraph_H** | Criterio: `builtFeatureCount == 6` | Resultado: 6 features -- OK
 ```
 1. sdk.init(context, config)
-2. sdk.get(SyncApi::class.java)   -> construye 6 provisions
-3. sdk.get(AnalyticsApi::class.java)  -> construye 1 mas
-4. assert builtProvisionCount == 7
+2. sdk.get(SyncApi::class.java)   -> construye 5 features
+3. sdk.get(AnalyticsApi::class.java)  -> construye 1 mas (Ana)
+4. assert builtFeatureCount == 6
 ```
-7 = 6 features + 1 Observability. H tiene 7 (no 6 como D/G) porque el logger
-se descubre via ServiceLoader como un FeatureProvider adicional.
+6 = Enc + Auth + Stor + Syn + Ana + Synthetic (Context/SdkConfig). El logger (Observability)
+es `persistent = true` y nunca se cuenta; Core es un provider vacio en el grafo actual.
 
 ---
 
-**shutdown_H** | Criterio: `builtProvisionCount == 0` | Resultado: 0 provisions -- OK
+**shutdown_H** | Criterio: `builtFeatureCount == 0` | Resultado: 0 features -- OK
 ```
 1. sdk.init(context, config)
 2. sdk.get(SyncApi::class.java)
 3. sdk.shutdown()
-4. assert builtProvisionCount == 0
+4. assert builtFeatureCount == 0
 ```
-`shutdown()` llama `resolver.clear()` que vacia los 4 maps internos:
-providers, serviceIndex (HashMap), provisions, resolvedServices (ConcurrentHashMap).
+`shutdown()` llama `resolver.clear()` que vacia las estructuras internas:
+serviceIndex (HashMap), built (set de providers construidos) y resolvedServices (ConcurrentHashMap).
+Las contribuciones persistentes (el logger) se conservan a traves del clear; los synthetics
+(Context, SdkConfig) NO son persistentes y la wiring los re-registra en el siguiente `init()`.
 
 ---
 
@@ -352,9 +360,9 @@ Las instancias tienen identityHashCode diferentes.
    a. sdk.init(context, config)
    b. sdk.get(SyncApi)
    c. sdk.get(AnalyticsApi)
-   d. assertEquals(7, builtProvisionCount)  -- verifica fullGraph en cada ciclo
+   d. assertEquals(6, builtFeatureCount)  -- verifica fullGraph en cada ciclo
    e. sdk.shutdown()
-   f. assertEquals(0, builtProvisionCount)  -- verifica limpieza en cada ciclo
+   f. assertEquals(0, builtFeatureCount)  -- verifica limpieza en cada ciclo
 5. System.gc() forzado
 6. heapAfter = (Runtime.totalMemory - freeMemory) / 1024   (ej: 15,800 KB)
 7. delta = heapAfter - heapBefore = 800 KB
@@ -435,8 +443,8 @@ Verifica que el patron singleton del Resolver es estable: una vez construida la 
    assertNotSame(enc_H, enc_E2)
    ... etc
 4. Shutdown de D
-5. assertEquals(0, sdkD.builtProvisionCount)
-6. Para los otros 15: assertTrue(sdk.builtProvisionCount > 0)  -- no afectados
+5. assertEquals(0, sdkD.builtFeatureCount)
+6. Para los otros 15: assertTrue(sdk.builtFeatureCount > 0)  -- no afectados
 ```
 Inicializa los 16 patrones simultaneamente. Obtiene EncryptionApi de cada uno. assertNotSame
 entre las 120 combinaciones de pares. Hace shutdown de un patron y verifica que los otros 15
@@ -449,11 +457,11 @@ comparte estado con otro.
 ```
 Repetir 5,000 veces:
 1. sdk.init(context, config)
-2. assertEquals(0, builtProvisionCount)   -- afterInit
+2. assertEquals(0, builtFeatureCount)   -- afterInit
 3. sdk.get(EncryptionApi)
-4. assertEquals(3, builtProvisionCount)   -- afterEnc (Obs + Core + Enc)
+4. assertEquals(1, builtFeatureCount)   -- afterEnc (Enc; el logger es persistente y no se cuenta)
 5. sdk.shutdown()
-6. assertEquals(0, builtProvisionCount)   -- afterShutdown
+6. assertEquals(0, builtFeatureCount)   -- afterShutdown
 ```
 Verifica que el ciclo de vida init/get/shutdown es determinista y repetible.
 Si el Resolver tuviera estado residual tras shutdown (ej: providers no limpiados),
@@ -465,14 +473,14 @@ los asserts fallarian en alguna iteracion.
 ```
 1. sdk.init(context, config)
 2. enc = sdk.get(EncryptionApi)
-3. assertEquals(3, builtProvisionCount)
+3. assertEquals(1, builtFeatureCount)
 4. GC storm:
    a. Repetir 5 veces: System.gc() + Thread.yield() + ByteArray(1_000_000)  -- 5 MB de basura
    b. System.gc() + Thread.sleep(100)
-5. assertEquals(3, builtProvisionCount)   -- provisions sobreviven GC
+5. assertEquals(1, builtFeatureCount)   -- features sobreviven GC
 6. assertSame(enc, sdk.get(EncryptionApi))  -- misma instancia tras GC
 7. sdk.get(SyncApi)
-8. assertEquals(6, builtProvisionCount)   -- cascada sigue funcionando
+8. assertEquals(5, builtFeatureCount)   -- cascada sigue funcionando
 ```
 Verifica que el Resolver mantiene strong references a las provisions construidas.
 Un GC agresivo no puede recoger las instancias cacheadas porque el ConcurrentHashMap las retiene.
@@ -490,7 +498,7 @@ Tambien verifica que el DFS sigue funcionando tras presion de memoria.
    a. sdk.init(context, config)
    b. sdk.get(SyncApi)
    c. sdk.get(AnalyticsApi)
-   d. assertEquals(7, builtProvisionCount)
+   d. assertEquals(6, builtFeatureCount)
    e. sdk.shutdown()
 6. System.gc() forzado
 7. heapAfter = usedHeapKb()
@@ -544,7 +552,7 @@ Escenario 3 -- Get tras shutdown:
 
 Escenario 4 -- Double shutdown:
   sdk.init(context, config); sdk.shutdown(); sdk.shutdown()  -> NO lanza (safe)
-  assertEquals(0, builtProvisionCount)
+  assertEquals(0, builtFeatureCount)
 
 Escenario 5 -- Init tras shutdown:
   sdk.init(context, config); sdk.shutdown()
@@ -624,16 +632,16 @@ Repetir 100 veces:
     2. enc = sdk.get(EncryptionApi)
     3. assertNotNull(enc)
     4. sdk.shutdown()
-    5. assertEquals(0, builtProvisionCount)
+    5. assertEquals(0, builtFeatureCount)
 ```
 100 rondas alternando entre los 16 patrones. Cada ronda: init, get(Enc), assertNotNull,
-shutdown, assertEquals(0, builtProvisionCount). Total 1,600 ciclos. Verifica que alternar
+shutdown, assertEquals(0, builtFeatureCount). Total 1,600 ciclos. Verifica que alternar
 rapidamente entre patrones no causa contaminacion cruzada. Cada patron tiene su propio
 Resolver (objeto separado), asi que no deberian interferir.
 
 ---
 
-**concurrentBuild_H** | Criterio: 0 errores, 7 provisions, singleton identity | Resultado: OK
+**concurrentBuild_H** | Criterio: 0 errores, 6 features, singleton identity | Resultado: OK
 ```
 1. Repetir 100 veces:
    a. sdk.init(context, config)
@@ -649,7 +657,7 @@ Resolver (objeto separado), asi que no deberian interferir.
    e. Esperar join de los 6 threads (timeout 5s)
    f. assertTrue(errors.isEmpty())  -- 0 errores
    g. assertEquals(6, results.size)  -- los 6 servicios resueltos
-   h. assertEquals(7, builtProvisionCount)  -- fullGraph construido
+   h. assertEquals(6, builtFeatureCount)  -- fullGraph construido
    i. singletonCheck = sdk.get(EncryptionApi)
    j. assertSame(results[enc], singletonCheck)  -- singleton identity preservada
    k. sdk.shutdown()
@@ -657,7 +665,7 @@ Resolver (objeto separado), asi que no deberian interferir.
 Verifica que el Resolver es seguro bajo construccion concurrente del grafo. 6 threads
 intentan construir provisions simultaneamente via CyclicBarrier. El synchronized + ConcurrentHashMap
 del Resolver debe garantizar: (1) ningun error, (2) todas las provisions construidas exactamente
-una vez, (3) builtProvisionCount == 7 (fullGraph), (4) un get() posterior devuelve la misma
+una vez, (3) builtFeatureCount == 6 (fullGraph), (4) un get() posterior devuelve la misma
 instancia singleton que el thread concurrente obtuvo. Si hubiera un race condition en ensureBuilt(),
 se construirian provisions duplicadas o se lanzarian excepciones de estado inconsistente.
 
@@ -674,17 +682,17 @@ se construirian provisions duplicadas o se lanzarian excepciones de estado incon
       - Thread 3: sdk.get(AuthApi)
    d. barrier.await()  -- los 3 arrancan simultaneamente
    e. Esperar join de los 3 threads (timeout 5s)
-   f. afterSync = builtProvisionCount
+   f. afterSync = builtFeatureCount
    g. Verificar que SyncApi NO esta construido  -- laziness preservada
    h. Verificar que SecureStorageApi NO esta construido  -- laziness preservada
-   i. assertTrue(builtProvisionCount <= afterSync)  -- no hay provisions "leaked"
+   i. assertTrue(builtFeatureCount <= afterSync)  -- no hay features "leaked"
    j. sdk.shutdown()
 ```
 Verifica que la laziness se preserva incluso bajo contention concurrente. Cuando 3 threads
 construyen Enc, Ana y Auth simultaneamente, Sync y Storage NO deben construirse porque ningun
 thread los pidio. Esto confirma que el DFS no "arrastra" provisions innecesarias bajo presion
-concurrente. Tambien verifica que builtProvisionCount no crece mas alla de lo esperado
-(no hay provisions fantasma creadas por race conditions en el ConcurrentHashMap).
+concurrente. Tambien verifica que builtFeatureCount no crece mas alla de lo esperado
+(no hay features fantasma creados por race conditions en el ConcurrentHashMap).
 
 ---
 
@@ -737,32 +745,33 @@ Ejemplo real con `get<SyncApi>()`:
 
 ```
 app.get<SyncApi>()
-  +-- Resolver: "SynProvider necesita Auth, Stor, Enc"
+  +-- SynProvider.factory(SyncApi) pide Auth, Stor, Enc via resolver.get(...)
        |
-       |-- resolver.provision(EncProvisions)
-       |    +-- "EncProvider necesita Core"
-       |         +-- resolver.provision(CoreProvisions)
-       |              +-- "CoreProvider no necesita nada"
-       |                   +-- CONSTRUYE Core              <- fondo del DFS
-       |         +-- CONSTRUYE Enc (Core ya disponible)
+       |-- resolver.get(AuthApi)
+       |    +-- AuthProvider.factory(AuthApi) pide Enc + logger
+       |         +-- resolver.get(EncryptionApi)
+       |         |    +-- EncProvider.factory(EncryptionApi) pide solo el logger
+       |         |         +-- resolver.get(SdkLogger)  (persistente, no se cuenta)
+       |         |         +-- CONSTRUYE Enc             <- fondo del DFS
+       |         +-- CONSTRUYE Auth
        |
-       |-- resolver.provision(AuthProvisions)
-       |    +-- "AuthProvider necesita Enc, Core"
-       |         +-- Enc y Core ya construidos -> skip
-       |    +-- CONSTRUYE Auth
+       |-- resolver.get(StorageApi)
+       |    +-- StorProvider.factory(StorageApi) pide Context/SdkConfig + Enc + Hash + logger
+       |         +-- resolver.get(Context) / resolver.get(SdkConfig) -> SyntheticFeatureProvider
+       |         +-- Enc ya construido; resolver.get(HashApi) lo extrae del mismo @EncScope
+       |         +-- CONSTRUYE Stor
        |
-       |-- resolver.provision(StorProvisions)
-       |    +-- "StorProvider necesita Enc, Core"
-       |         +-- Enc y Core ya construidos -> skip
-       |    +-- CONSTRUYE Stor
+       |-- resolver.get(EncryptionApi)
+       |    +-- ya construido -> skip
        |
        +-- CONSTRUYE Syn (Auth, Stor, Enc ya disponibles)
 ```
 
-El DFS es automatico e implicito: cada vez que un `FeatureProvider.build()` llama
-`resolver.provision(dep)`, el Resolver comprueba si esa provision ya esta construida.
-Si no lo esta, entra en el `build()` del provider de esa dependencia (un nivel mas
-abajo en la recursion). Si ya esta cacheada en el ConcurrentHashMap, la devuelve sin reconstruir.
+El DFS es automatico e implicito: cada vez que una factory de servicio llama
+`resolver.get(dep)`, el Resolver comprueba si el provider de esa dependencia ya
+esta construido. Si no lo esta, entra en su construccion (invoca sus factories un
+nivel mas abajo en la recursion). Si el servicio ya esta cacheado en el
+ConcurrentHashMap, lo devuelve sin reconstruir.
 
 Esto significa que el orden de construccion siempre es correcto independientemente
 del orden en que se registraron los providers: Core siempre se construye antes que Enc,
@@ -772,179 +781,223 @@ Enc antes que Auth, etc. El grafo de dependencias determina el orden, no el prog
 
 ## 4. Codigo Completo
 
-### MultiModuleSdkH.kt -- Wiring (51 lineas)
+### MultiModuleSdkH.kt -- Wiring
 
-El punto de entrada del SDK. No importa ninguna implementacion concreta.
+El punto de entrada del SDK. No importa ninguna implementacion concreta. El
+Resolver se construye con un **allowlist estricto** (defensa supply-chain: todo
+provider descubierto cuya FQN no este aprobada se rechaza en `register`), e
+`init` filtra por `Flavor.DAGGER` y registra la infra (Context, SdkConfig) como
+un `SyntheticFeatureProvider` -- todo servicio viene de un `FeatureProvider`.
 
 ```kotlin
 object MultiModuleSdkH : MultiModuleSdkApi {
 
-    private val resolver = Resolver()
+    private val lifecycleLock = Any()
+    private val resolver = Resolver(
+        allowlist = ProviderAllowlist.strict(HApprovedProviders.FQNS),
+    )
     private var _initialized = false
 
     override val isInitialized: Boolean get() = _initialized
-    override val builtProvisionCount: Int get() = resolver.builtProvisionCount
+    override val builtFeatureCount: Int get() = resolver.builtFeatureCount
 
     override fun init(context: Context, config: SdkConfig) {
-        check(!_initialized) { "Already initialized." }
-        resolver.init(config)
-        ServiceLoader.load(FeatureProvider::class.java).forEach { provider ->
-            resolver.register(provider)
+        synchronized(lifecycleLock) {
+            check(!_initialized) { "Already initialized. Call shutdown() first." }
+            resolver.register(SyntheticFeatureProvider(mapOf(
+                SdkConfig::class.java to config,
+                Context::class.java to context.applicationContext,
+            )))
+            // H filtra por DAGGER: solo consume providers con ese flavor.
+            ServiceLoader.load(FeatureProvider::class.java)
+                .filter { it.flavor == Flavor.DAGGER }
+                .forEach { resolver.register(it) }
+            _initialized = true
         }
-        _initialized = true
     }
 
     override fun <T : Any> get(clazz: Class<T>): T {
         check(_initialized) { "Not initialized." }
-        return resolver.get(clazz)
+        return try {
+            resolver.get(clazz)
+        } catch (e: DependencyResolutionException) {
+            // Un shutdown concurrente puede vaciar el resolver entre el check y
+            // la resolucion. Se reporta como error de ciclo de vida.
+            if (!_initialized) throw IllegalStateException("Not initialized.", e)
+            throw e
+        }
     }
 
     inline fun <reified T : Any> get(): T = get(T::class.java)
 
     override fun shutdown() {
-        if (!_initialized) return
-        resolver.clear()
-        _initialized = false
+        synchronized(lifecycleLock) {
+            if (!_initialized) return
+            resolver.clear()
+            _initialized = false
+        }
     }
 }
 ```
 
-**Este archivo no cambia nunca.** Anadir un feature nuevo = crear el feature-impl con su FeatureProvider + META-INF/services entry. Zero edicion en wiring-h.
+**Este archivo casi no cambia.** Anadir un feature nuevo = crear el feature-impl
+con su FeatureProvider + META-INF/services entry, y su FQN al allowlist
+(`HApprovedProviders`). Zero edicion en la logica de wiring.
 
-### FeatureProvider.kt -- Contrato de auto-registro (34 lineas)
+### FeatureProvider.kt -- Contrato de auto-registro
 
-Cada feature-impl declara un FeatureProvider que sabe que provision construye,
-que servicios expone, y como construirse (resolviendo deps via el Resolver).
+Cada feature-impl declara un FeatureProvider que sabe que `Flavor` tiene y que
+servicios contribuye. El contrato es **no generico**: publica directamente un
+mapa `Class<*> -> (Resolver) -> Any` (una factory por servicio, invocada bajo
+demanda con el Resolver), sin "provision" tipada intermedia. El wiring filtra
+por `flavor` al descubrir via ServiceLoader.
 
 ```kotlin
-abstract class FeatureProvider<P : Any>(val provisionClass: Class<P>) {
+abstract class FeatureProvider : FeatureContribution {
 
-    /** Servicios que este provider expone (ej: EncryptionApi, HashApi). */
-    abstract val services: Map<Class<*>, (P) -> Any>
+    /** Flavor de implementacion (H filtra por Flavor.DAGGER). */
+    abstract val flavor: Flavor
 
-    /** Construye la provision. Llama resolver.provision() para resolver deps (DFS). */
-    abstract fun build(resolver: Resolver): P
+    /** Si `true`, esta contribucion sobrevive a `shutdown()`/`clear()`. */
+    override val persistent: Boolean = false
 
-    internal fun buildUntyped(resolver: Resolver): Any = build(resolver)
-
-    internal fun extractService(provision: Any, serviceClass: Class<*>): Any {
-        val typed = checkNotNull(provisionClass.cast(provision))
-        return services[serviceClass]?.invoke(typed)
-            ?: error("${provisionClass.simpleName} does not provide ${serviceClass.simpleName}")
-    }
+    /**
+     * Unica fuente de verdad de lo que contribuye este feature: un mapa del tipo
+     * de servicio (clave `Class<*>`, conocida al registrar SIN construir nada) a
+     * una factory por-servicio invocada bajo demanda con el [Resolver].
+     *
+     * Reemplaza el antiguo trio `services: Set` (claves) + `build(resolver)`
+     * (eager) + `buildLazy(resolver)` (lazy):
+     *  - **Registro** indexa `services.keys` -- barato, no construye nada.
+     *  - **Eager (H/I/J/K):** el Resolver invoca cada factory una vez al primer
+     *    acceso y cachea el resultado (byte-equivalente al antiguo `build()`).
+     *  - **Lazy (H2):** el Resolver despacha cada factory en su propio `get()`
+     *    sin memoizar -- la identidad del singleton la posee el scope de la
+     *    factory.
+     *
+     * Las cross-deps se piden dentro de una factory via
+     * `resolver.get(OtherApi::class.java)`. Las claves son `Class<*>` planas
+     * (un provider por tipo). Helper de autoria [provides]:
+     * `mapOf(AuthApi::class.java provides { r -> ... })`.
+     */
+    abstract val services: Map<Class<*>, (Resolver) -> Any>
 }
+
+/** Empareja un tipo de servicio con su factory, ensanchando a la clave `Class<*>`. */
+infix fun Class<*>.provides(factory: (Resolver) -> Any): Pair<Class<*>, (Resolver) -> Any> =
+    this to factory
 ```
 
 ### Resolver.kt -- Motor DFS thread-safe
 
-El cerebro del Pattern H. Registra providers, indexa servicios, y construye
-provisions bajo demanda con DFS automatico. Thread-safe via `synchronized` + `ConcurrentHashMap`.
+El cerebro del Pattern H. Registra providers, indexa servicios por su clase, e
+invoca las factories bajo demanda con DFS automatico. Thread-safe via
+`synchronized` + `ConcurrentHashMap`. (Aqui se muestra la **ruta eager** de H;
+el mismo motor con `lazyServices = true` es el despachador lazy de H2.)
 
 ```kotlin
 class Resolver {
 
     private val lock = Any()
-    private val providers = HashMap<Class<*>, FeatureProvider<*>>()
-    private val serviceIndex = HashMap<Class<*>, Class<*>>()
-    private val provisions = ConcurrentHashMap<Class<*>, Any>()
+    // Indexa el TIPO de servicio directamente al provider que lo contribuye.
+    private val serviceIndex = HashMap<Class<*>, FeatureProvider>()
+    private val built = Collections.newSetFromMap(ConcurrentHashMap<FeatureProvider, Boolean>())
     private val resolvedServices = ConcurrentHashMap<Class<*>, Any>()
 
-    lateinit var config: SdkConfig; private set
-
-    /** Logger resuelto lazily desde ObservabilityProvider. */
-    val logger: SdkLogger get() = get(SdkLogger::class.java)
-
-    fun init(config: SdkConfig) {
-        this.config = config
-    }
-
-    /** Registra un provider. Indexa cada servicio que expone. */
-    fun register(provider: FeatureProvider<*>) {
-        providers[provider.provisionClass] = provider
-        for (serviceClass in provider.services.keys) {
-            serviceIndex[serviceClass] = provider.provisionClass
+    /** Registra un provider. Indexa cada servicio (su Class) que contribuye. */
+    fun register(provider: FeatureProvider) {
+        for (svc in provider.services.keys) {
+            serviceIndex[svc] = provider
         }
     }
 
-    /** Resuelve un servicio por tipo. Auto-construye si no esta en cache. */
+    /** Resuelve un servicio por tipo. Auto-construye su provider si hace falta. */
     fun <T : Any> get(clazz: Class<T>): T {
         // Fast path: cache hit sin lock (ConcurrentHashMap read-only tras build)
-        resolvedServices[clazz]?.let {
-            return checkNotNull(clazz.cast(it)) { "Cast failed for ${clazz.simpleName}" }
-        }
-        val provisionClass = serviceIndex[clazz]
+        resolvedServices[clazz]?.let { return castOrThrow(clazz, it) }
+        val provider = serviceIndex[clazz]
             ?: error("No provider for ${clazz.simpleName}")
-        ensureBuilt(provisionClass)
+        ensureBuilt(provider)
         val resolved = resolvedServices[clazz]
-            ?: error("${clazz.simpleName} not available after building ${provisionClass.simpleName}")
-        return checkNotNull(clazz.cast(resolved)) { "Cast failed for ${clazz.simpleName}" }
+            ?: error("${clazz.simpleName} not available after building its provider")
+        return castOrThrow(clazz, resolved)
     }
 
-    /** Obtiene una provision construida. Usado por FeatureProvider.build(). */
-    fun <P : Any> provision(clazz: Class<P>): P {
-        ensureBuilt(clazz)
-        val built = provisions[clazz]
-            ?: error("Provision ${clazz.simpleName} not available")
-        return checkNotNull(clazz.cast(built)) { "Cast failed for ${clazz.simpleName}" }
-    }
+    private fun <T : Any> castOrThrow(clazz: Class<T>, instance: Any): T =
+        clazz.cast(instance)
 
     /**
-     * Thread-safe DFS: synchronized en [lock] para que solo un thread construya a la vez.
-     * Double-check dentro del lock previene doble construccion.
-     * Llamadas recursivas desde build() re-entran el lock del mismo thread (reentrant).
+     * Thread-safe: synchronized en [lock] para que solo un thread construya a la vez.
+     * Double-check dentro del lock previene doble construccion. Las cross-deps que
+     * una factory pide via `resolver.get(...)` re-entran el lock del mismo thread
+     * (reentrant) -- ese es el DFS implicito.
      *
      * ORDEN DE ESCRITURA CRITICO:
      * 1. Escribir resolvedServices PRIMERO (los servicios individuales)
-     * 2. Escribir provisions AL FINAL (es el "gate" que otros threads leen en el fast path)
-     * Si se invirtiera, un thread veria containsKey()=true pero resolvedServices[service]=null.
+     * 2. Marcar el provider en `built` AL FINAL (es el "gate" que otros threads leen)
+     * Si se invirtiera, un thread veria built=true pero resolvedServices[service]=null.
      */
-    private fun ensureBuilt(provisionClass: Class<*>) {
-        if (provisions.containsKey(provisionClass)) return // fast path sin lock
+    private fun ensureBuilt(provider: FeatureProvider) {
+        if (provider in built) return // fast path sin lock
         synchronized(lock) {
-            if (provisions.containsKey(provisionClass)) return // double-check dentro del lock
-            val provider = providers[provisionClass]
-                ?: error("No provider registered for ${provisionClass.simpleName}")
-            val provision = provider.buildUntyped(this)
-            // Services PRIMERO -- antes de marcar como construido
-            for (serviceClass in provider.services.keys) {
-                resolvedServices[serviceClass] = provider.extractService(provision, serviceClass)
+            if (provider in built) return // double-check dentro del lock
+            // Eager: invoca cada factory por-servicio UNA vez y cachea. Cada
+            // cross-get() de una factory corre aqui bajo el lock (DFS recursivo).
+            for ((key, factory) in provider.services) {
+                resolvedServices[key] = factory(this)
             }
-            provisions[provisionClass] = provision // ULTIMO -- gate para otros threads
+            built.add(provider) // ULTIMO -- gate para otros threads
         }
     }
 
-    val builtProvisionCount: Int get() = provisions.size
+    // Cuenta providers construidos (no servicios materializados).
+    val builtFeatureCount: Int get() = built.size
 
     fun clear() {
         synchronized(lock) {
-            providers.clear()
             serviceIndex.clear()
-            provisions.clear()
+            built.clear()
             resolvedServices.clear()
         }
     }
 }
 ```
 
-### EncProvider.kt -- Ejemplo de FeatureProvider (19 lineas)
+> La version de produccion del `Resolver` (en `di-contracts`) endurece esta base:
+> allowlist de providers en `register`, dedup de persistentes (logger) por clase,
+> deteccion de ciclos (`buildingProviders`) y de fallos (`failedProviders`),
+> `builtFeatureCount` O(1) via `AtomicInteger`, y la rama `lazyServices` que
+> alimenta a H2. El esqueleto de arriba muestra solo el nucleo eager de H.
 
-Un provider concreto. Cada feature-impl tiene uno identico en estructura.
+### EncProvider.kt -- Ejemplo de FeatureProvider
+
+Un provider concreto. Cada feature-impl tiene uno identico en estructura. Los dos
+servicios (`EncryptionApi`, `HashApi`) salen de **un mismo** componente `@EncScope`
+(`DaggerEncComponent`), por eso el provider lo memoiza con un `SharedComponent`
+por-instancia: el primer servicio pedido construye el componente y el hermano lo
+reutiliza (pedir uno nunca reconstruye el componente, que rompería el scope).
 
 ```kotlin
-class EncProvider : FeatureProvider<EncProvisions>(EncProvisions::class.java) {
+class EncProvider : FeatureProvider() {
+    override val flavor = Flavor.DAGGER
 
-    override val services: Map<Class<*>, (EncProvisions) -> Any> = mapOf(
-        EncryptionApi::class.java to EncProvisions::encryption,
-        HashApi::class.java to EncProvisions::hash,
+    // El MISMO map sirve a H (eager) y H2 (lazy); solo cambia el modo del Resolver.
+    private val bundle = SharedComponent<EncBundle>()      // memo per-instancia: componente @EncScope 1 vez
+    override val services = mapOf(
+        EncryptionApi::class.java provides { r ->
+            bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption()
+        },
+        HashApi::class.java provides { r ->
+            bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash()
+        },
     )
-
-    override fun build(resolver: Resolver): EncProvisions =
-        buildEncProvisions(resolver.provision(CoreProvisions::class.java), resolver.logger)
 }
 ```
 
-`buildEncProvisions()` internamente llama `DaggerEncComponent.builder()...build()`.
-El `DaggerEncComponent` queda encapsulado dentro del feature-impl -- el wiring nunca lo importa.
+`buildEncBundle()` internamente llama `DaggerEncComponent.builder()...build()` y
+expone `EncBundle` (handle multi-servicio del feature). El `DaggerEncComponent`
+queda encapsulado dentro del feature-impl -- el wiring nunca lo importa. La
+cross-dep al logger se pide dentro de la factory via `r.get(SdkLogger::class.java)`.
 
 ### META-INF/services -- Auto-registro (1 linea por provider)
 
@@ -965,11 +1018,10 @@ Cada feature-impl tiene su propio fichero META-INF con una linea.
 |-----------|-------|
 | Dispositivo | Samsung Galaxy S22 Ultra (SM-S908B), Snapdragon 8 Gen 1, Android 16 |
 | Framework | Jetpack Benchmark 1.4.0 con warmup automatico |
-| Lineas de wiring | 51 (MultiModuleSdkH.kt) |
-| Lineas de Resolver | 105 (Resolver.kt en di-contracts) |
-| Lineas de FeatureProvider | 34 (contrato base en di-contracts) |
-| Lineas por provider concreto | ~19 (ej: EncProvider.kt) |
-| Descubrimiento | `java.util.ServiceLoader` con `META-INF/services` |
+| Lineas de wiring | ~84 (MultiModuleSdkH.kt) |
+| Contrato + motor Resolver | `FeatureProvider.kt` en di-contracts (contrato `FeatureProvider`, helper `provides`, `SyntheticFeatureProvider` y `Resolver` en un mismo archivo) |
+| Lineas por provider concreto | ~29 (ej: EncProvider.kt) |
+| Descubrimiento | `java.util.ServiceLoader` con `META-INF/services`, filtrado por `Flavor.DAGGER` |
 | DFS | Recursivo en Resolver.ensureBuilt() |
 | Total tests ejecutados | 12 benchmarks + 9 memory + 14 stress = 35 tests |
 
@@ -1029,7 +1081,7 @@ H bate a los patrones Koin en la mayoria de operaciones:
 
 ### Fortalezas Demostradas de H
 
-1. **DFS lazy genuino:** `builtProvisionCount == 0` tras init, confirmado en 9 tests de memoria
+1. **DFS lazy genuino:** `builtFeatureCount == 0` tras init, confirmado en 9 tests de memoria
 2. **Thread-safe shutdown:** `concurrentShutdown` pasa 200 rounds de read vs shutdown race
 3. **Zero leak:** 10,000 ciclos con heap delta de 4 KB
 4. **Singleton garantizado:** `thunderingHerd` con 100 threads, todos `assertSame`

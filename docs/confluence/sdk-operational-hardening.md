@@ -534,9 +534,9 @@ basado en `kotlin-compile-testing`) que:
 
 1. Recorre todos los módulos `:features:feature-*-impl`.
 2. En cada `FeatureProvider`, extrae:
-   - `services`: el `Set<Class<*>>` declarado.
+   - `services`: las claves del `Map<Class<*>, (Resolver) -> Any>` declarado.
    - `dependencies implícitas`: cada `resolver.get(X::class.java)` que
-     aparece dentro de `build()`.
+     aparece dentro de cada constructor por-servicio de `services`.
 3. Genera un fichero `docs/generated/dependency-graph.md` con:
 
    ```markdown

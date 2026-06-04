@@ -13,7 +13,5 @@ import com.grinwich.sdk.contracts.Resolver
  */
 class CoreKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services: Set<Class<*>> = emptySet()
-
-    override fun build(resolver: Resolver): Map<Class<*>, Any> = emptyMap()
+    override val services = emptyMap<Class<*>, (Resolver) -> Any>()
 }

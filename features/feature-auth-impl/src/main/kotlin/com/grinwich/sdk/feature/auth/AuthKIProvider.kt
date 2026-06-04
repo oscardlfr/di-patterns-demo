@@ -5,7 +5,7 @@ import com.grinwich.sdk.api.EncryptionApi
 import com.grinwich.sdk.api.SdkLogger
 import com.grinwich.sdk.contracts.FeatureProvider
 import com.grinwich.sdk.contracts.Flavor
-import com.grinwich.sdk.contracts.Resolver
+import com.grinwich.sdk.contracts.provides
 import me.tatarka.inject.annotations.Component
 import me.tatarka.inject.annotations.Provides
 import me.tatarka.inject.annotations.Scope
@@ -28,13 +28,16 @@ internal abstract class KIAuthComponent(
 /** Auth provider with flavor [Flavor.KI]. Consumed by pattern J. */
 class AuthKIProvider : FeatureProvider() {
     override val flavor = Flavor.KI
-    override val services = setOf(AuthApi::class.java)
 
-    override fun build(resolver: Resolver): Map<Class<*>, Any> {
-        val component = KIAuthComponent::class.create(
-            encryption = resolver.get(EncryptionApi::class.java),
-            logger = resolver.get(SdkLogger::class.java),
-        )
-        return mapOf(AuthApi::class.java to component.auth)
-    }
+    // Consumed only by pattern J (eager): the Resolver invokes this once and
+    // caches, so the @AuthKIScope component is built once — no provider-level
+    // memo needed. (A future lazy J2 would add one, as H2 does for Dagger.)
+    override val services = mapOf(
+        AuthApi::class.java provides { r ->
+            KIAuthComponent::class.create(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            ).auth
+        },
+    )
 }

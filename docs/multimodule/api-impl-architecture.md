@@ -72,13 +72,13 @@ di-contracts-koin/           → KoinFeatureProvider (implements FeatureContribu
 
 sdk/
   sdk-wiring/                → Pattern D: direct lazy ensure*()
-  wiring-e/                  → Pattern E: ProvisionRegistry + topo-sort
-  wiring-e2/                 → Pattern E2: AutoProvisionRegistry + DFS lazy
+  wiring-e/                  → Pattern E: ServiceRegistry + topo-sort
+  wiring-e2/                 → Pattern E2: AutoServiceRegistry + DFS lazy
   wiring-g/                  → Pattern G: Factory Functions (Components internal)
-  wiring-h/                  → Pattern H: Auto-Discovery FeatureProviders (DFS resolver)
+  wiring-h/                  → Pattern H: Auto-Discovery FeatureProviders (Flavor.DAGGER, DFS resolver)
   wiring-h2/                 → Pattern H2: H lazy-factory sibling — Resolver en modo lazyServices (factory por servicio, singleton via @Scope de Dagger)
-  wiring-i/                  → Pattern I: PureFeatureProviders (direct constructor injection, zero DI framework)
-  wiring-j/                  → Pattern J: KIFeatureProviders (kotlin-inject Components, KSP)
+  wiring-i/                  → Pattern I: FeatureProviders Flavor.PURE (direct constructor injection, zero DI framework)
+  wiring-j/                  → Pattern J: FeatureProviders Flavor.KI (kotlin-inject Components, KSP)
   wiring-k/                  → Pattern K: AndroidManifest metadata discovery (Firebase-style, same FeatureProviders as H)
   wiring-l/                  → Pattern L: Koin + ServiceLoader (Partial KMP)
   wiring-m/                  → Pattern M: Koin Manual Wiring (Partial KMP)
@@ -275,13 +275,40 @@ Cada `:impl` declara su FeatureInitializer y lo registra en META-INF/services.
 
 **Compatibilidad: ALTA (el modelo natural para esta arquitectura)**
 
-**Requisito previo:** Módulo `sdk/di-contracts/` que contiene todas las
+> **Nota sobre el código real (baseline) vs. la técnica conceptual.**
+> El baseline del demo etiquetado **Pattern D** es `com.grinwich.sdk.wiring.MultiModuleSdk`
+> (módulo `sdk/sdk-wiring/`, ver [SdkTestConfig.kt](../../benchmark/src/androidTest/kotlin/com/grinwich/benchmark/SdkTestConfig.kt)
+> mapea `"D" -> MultiModuleSdk`). Ese baseline implementa la idea de forma **pragmática**, NO con
+> `@Component(dependencies=[…])`:
+> - **Factory functions** públicas por feature (`buildEncBundle`, `buildAuthService`,
+>   `buildStorageService`, `buildAnalyticsService`, `buildSyncService`, `buildLogger`) en vez de
+>   importar `DaggerXxxComponent`.
+> - **Campos nullable hardcodeados** (`_enc`, `_auth`, `_storage`, `_analytics`, `_sync`) materializados
+>   bajo `synchronized(lock)`, más un `_logger` **separado** que persiste a través de `shutdown()/init()`.
+> - Un **dispatcher `when (clazz)`** dentro de `get(clazz)` que mapea cada `*Api` a su `ensure*()`.
+> - `builtFeatureCount` cuenta `_enc + _auth + _storage + _analytics + _sync` (máx 5); el logger
+>   **nunca** se cuenta (es infraestructura, vive en su campo aparte).
+>
+> Todo lo que sigue (`@Component(dependencies=[CoreProvisions::class])`, las interfaces
+> `CoreProvisions`/`EncProvisions`/`AuthProvisions`/`ObservabilityProvisions`, `CoreComponent`,
+> `feature-core-api`) es la **técnica conceptual** que D ilustra — la forma canónica de Dagger
+> multi-módulo. Esos nombres `*Provisions` son **contratos ilustrativos**, NO tipos presentes en el
+> código actual (el refactor los eliminó: las features hoy exponen factories + `*FeatureId` markers,
+> ver los comentarios en `CoreFeatureId.kt`/`EncBundle.kt`). El `when` dispatcher del baseline es la
+> versión concreta del mismo eje de wiring central que la técnica describe abajo.
+
+**Requisito previo (técnica conceptual):** Módulo `sdk/di-contracts/` que contendría todas las
 **provision interfaces** (plain Kotlin, SIN `@Component`), **scopes** per-feature y `RegistryInfra`.
-Es un módulo único — no se divide en contratos per-feature.
-Cada feature-impl depende de `di-contracts` para obtener las provision interfaces que necesita.
+Sería un módulo único — no se divide en contratos per-feature.
+Cada feature-impl dependería de `di-contracts` para obtener las provision interfaces que necesita.
+(En el código real `sdk/di-contracts/` sí existe, pero contiene `RegistryInfra`/`ServiceKey`/
+`ProviderAllowlist` para los patrones de discovery, no las interfaces `*Provisions`.)
 
 Dagger 2 no requiere que `dependencies=[...]` sea un `@Component` — acepta
 **cualquier interfaz** con provision methods. Esto es lo que permite la separación limpia.
+
+**Esquema ilustrativo de la técnica** (nombres `*Provisions`/`CoreComponent` conceptuales, no en el
+código actual — ver nota arriba):
 
 ```
 sdk/di-contracts/                  ← contrato CoreProvisions (plain Kotlin, depends on core-api)
@@ -303,7 +330,7 @@ sdk/di-contracts/                  ← contrato CoreProvisions (plain Kotlin, de
   }
   @Scope annotation class AuthScope
 
-  // + RegistryInfra, FeatureProvider, PureFeatureProvider, KIFeatureProvider, Resolver, Scopes per-feature
+  // + RegistryInfra, FeatureProvider, Resolver, Scopes per-feature
 
 feature-core-impl/                 ← IMPLEMENTA CoreProvisions + ObservabilityProvisions
   @Singleton
@@ -344,12 +371,18 @@ sdk/sdk-wiring/
   val auth = DaggerAuthComponent.builder().core(core).enc(enc).build()
 ```
 
-**Arquitectura del proyecto:**
-Las features importan **provision interfaces** (`CoreProvisions`, `EncProvisions`),
+**Arquitectura del proyecto (según la técnica conceptual):**
+Las features importarían **provision interfaces** (`CoreProvisions`, `EncProvisions`),
 no `@Component` classes de otros feature-impl. Los Components quedan `internal`
 (o públicos tipados como provision interfaces en el wiring).
+(En el baseline real las features exponen **factory functions** públicas y `*FeatureId` markers;
+ver nota al inicio de la sección.)
 
-**Dependencias Gradle reales:**
+**Dependencias Gradle (esquema ilustrativo de la técnica):**
+
+> Este bloque describe la **técnica conceptual**, no el grafo Gradle actual. En el código real
+> no existe `feature-core-api`, y `sdk-wiring` no importa `DaggerCoreComponent` (importa las
+> factory functions `buildEncBundle`/`buildAuthService`/… de cada `feature-*-impl`).
 
 ```
 feature-auth-impl
@@ -410,44 +443,44 @@ interface AuthComponent {  // público, pero tipado como AuthProvisions en sdk-w
 
 **Compatibilidad: ALTA**
 
-Usa las mismas provision interfaces de `sdk/di-contracts/` que D. La diferencia
-es que cada feature provee un `FeatureEntry` en vez de requerir wiring manual en el facade.
-El wiring vive en `sdk/wiring-e/`.
+Usa la misma base de `*Api` interfaces (feature-*-api) + `*FeatureId` markers que D. La
+diferencia es que cada feature provee un `ServiceEntry` en vez de requerir wiring manual en
+el facade. El wiring vive en `sdk/wiring-e/`.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + FeatureEntry, ComponentRegistry (infra del registry)
+  // *Api interfaces (feature-*-api) + *FeatureId markers + ServiceEntry, ServiceRegistry (infra del registry)
 
 feature-auth:impl/
-  internal interface AuthComponent : AuthProvisions { ... }
+  internal interface AuthComponent { ... }      // DaggerAuthComponent oculto
+  fun buildAuthService(enc: EncryptionApi, logger: SdkLogger): AuthApi = ...  // factory pública
 
-  val authEntry = FeatureEntry(
-    feature = Feature.AUTH,
-    componentClass = AuthComponent::class.java,
-    dependencies = setOf(CoreProvisions::class.java, EncProvisions::class.java),
+sdk/wiring-e/   // Entries.kt — identidad vía *FeatureId, deps vía *FeatureId
+  val authEntry = ServiceEntry(
+    featureId = AuthFeatureId::class.java,
+    dependencies = setOf(ObservabilityFeatureId::class.java, EncFeatureId::class.java),
     build = { registry ->
-      DaggerAuthComponent.builder()
-        .core(registry.component(CoreProvisions::class.java))   // ← provision interface
-        .enc(registry.component(EncProvisions::class.java))     // ← provision interface
-        .build()
+      val auth = buildAuthService(
+        encryption = registry.get(EncryptionApi::class.java),   // ← *Api interface
+        logger = registry.get(SdkLogger::class.java),           // ← *Api interface
+      )
+      mapOf(AuthApi::class.java to auth)
     },
-    services = { c -> mapOf(AuthApi::class.java to c.auth()) },
   )
 
-sdk-wiring/
-  val registry = ComponentRegistry()
-  listOf(coreEntry, encEntry, authEntry, ...).forEach { registry.register(it) }
+  val registry = ServiceRegistry()
+  registry.registerAll(listOf(observabilityEntry(), encEntry(), authEntry(), ...))  // topo-sort
 ```
 
 La lambda `build` se ejecuta en el classloader de `:impl` — tiene acceso a
-`DaggerAuthComponent` (código generado interno). El registry solo almacena
-la lambda y la ejecuta cuando toca. `sdk-wiring` nunca importa Components.
+`DaggerAuthComponent` (código generado interno, vía `buildAuthService`). El registry solo
+almacena la lambda y la ejecuta cuando toca. `sdk-wiring` nunca importa Components.
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada entry en su `:impl` |
 | R2 App no importa impl | ✅ | Feature enum como selector |
-| R3 Features solo ven apis | ✅ | `dependencies=[...]` sobre **provision interfaces** |
+| R3 Features solo ven apis | ✅ | `dependencies=[...]` sobre **`*FeatureId` markers**; `build` resuelve `*Api` |
 | R4 Cross-feature | ✅ | **Automático — registry + topo-sort** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ⚠️ | **Feature enum crece linealmente** |
@@ -467,70 +500,75 @@ la lambda y la ejecuta cuando toca. `sdk-wiring` nunca importa Components.
 
 **Compatibilidad: MUY ALTA**
 
-Misma base de provision interfaces per-feature que D/E. Evolución de E: `serviceClasses`
-permite indexar `Service → Entry` al hacer `install()`. `get<T>()` dispara
-DFS recursivo que construye solo lo necesario. Sin Feature enum.
+Misma base de `*Api` interfaces (feature-*-api) + `*FeatureId` markers que D/E. Evolución de
+E: las **claves** del map `services` indexan `Service → Entry` al hacer `install()`.
+`get<T>()` dispara DFS recursivo que construye solo lo necesario. Sin Feature enum.
 El wiring vive en `sdk/wiring-e2/`.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + AutoFeatureEntry, AutoRegistry (infra)
+  // *Api interfaces (feature-*-api) + *FeatureId markers + AutoServiceEntry, AutoServiceRegistry (infra)
 
 feature-auth:impl/
-  internal interface AuthComponent : AuthProvisions { ... }
+  internal interface AuthComponent { ... }      // DaggerAuthComponent oculto
+  fun buildAuthService(enc: EncryptionApi, logger: SdkLogger): AuthApi = ...  // factory pública
 
-  val authEntry = AutoFeatureEntry(
-    componentClass = AuthComponent::class.java,
-    dependencies = setOf(CoreProvisions::class.java, EncProvisions::class.java),
-    serviceClasses = setOf(AuthApi::class.java),  // ← clave para indexar
-    build = { registry ->
-      DaggerAuthComponent.builder()
-        .core(registry.component(CoreProvisions::class.java))
-        .enc(registry.component(EncProvisions::class.java))
-        .build()
-    },
-    services = { c -> mapOf(AuthApi::class.java to c.auth()) },
+sdk/wiring-e2/   // Entries.kt
+  // serviceClasses (Set) + build (Map eager) se colapsaron en UN solo map
+  // services: Class → constructor por-servicio. Las claves SON los servicios.
+  val authEntry = AutoServiceEntry(
+    featureId = AuthFeatureId::class.java,
+    dependencies = setOf(ObservabilityFeatureId::class.java, EncFeatureId::class.java),
+    services = mapOf(
+      AuthApi::class.java to { r ->
+        buildAuthService(
+          encryption = r.get(EncryptionApi::class.java),
+          logger = r.get(SdkLogger::class.java),
+        )
+      },
+    ),
   )
 
-sdk-wiring/
-  val registry = AutoRegistry()
-  allEntries().forEach { registry.install(it) }
-  // Consumer: registry.get<AuthApi>() — auto-builds Auth + Enc + Core on demand
+  val registry = AutoServiceRegistry()
+  registry.installAll(allAutoEntries(context, config))
+  // Consumer: registry.get<AuthApi>() — auto-builds Auth + Enc on demand
 ```
 
-La lambda `build` se ejecuta dentro de `:impl` — accede a `DaggerAuthComponent`.
+Cada constructor por-servicio se ejecuta dentro de `:impl` — accede a `DaggerAuthComponent`.
 El registry solo ve `Class<*>` y lambdas. `sdk-wiring` nunca importa Components.
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada entry en su `:impl` |
 | R2 App no importa impl | ✅ | **API mínima: init() + get<T>()** |
-| R3 Features solo ven apis | ✅ | Entries declaran dependencias sobre **provision interfaces** |
+| R3 Features solo ven apis | ✅ | Entries declaran dependencias sobre **`*FeatureId` markers**; `services` resuelve `*Api` |
 | R4 Cross-feature | ✅ | **Automático — DFS recursivo on demand** |
 | R5 Lean binary | ✅ | Solo `:impl` incluidos. Lazy — no construye lo que no se pide |
-| R6 Escalabilidad | ✅ | **Añadir feature = 1 línea en `allEntries()`. Sin enum, sin `when`** |
+| R6 Escalabilidad | ✅ | **Añadir feature = 1 línea en `allAutoEntries(context, config)`. Sin enum, sin `when`** |
 | R7 Compile-time safety | ✅ | Dagger valida Components. DFS valida dependencias en runtime |
-| R8 Módulo wiring | ✅ | `sdk-wiring` recoge entries con `allEntries()` |
+| R8 Módulo wiring | ✅ | `sdk-wiring` recoge entries con `allAutoEntries(context, config)` |
 
 **Cómo mapea a la arquitectura api/impl/integration:**
 
 ```
 sdk/di-contracts/
-  → CoreProvisions, EncProvisions, AuthProvisions... (plain interfaces)
+  → AutoServiceEntry, AutoServiceRegistry (infra neutra)
   → @EncScope, @AuthScope... (scopes per-feature)
-  → AutoFeatureEntry, AutoRegistry (infra)
+
+feature-*-api/
+  → EncryptionApi, AuthApi... (interfaces públicas)
 
 feature-auth-impl/
-  → AuthComponent (internal, implements AuthProvisions)
-  → authEntry (AutoFeatureEntry — público, es solo data + lambda)
-  → depends on: sdk/di-contracts (CoreProvisions, EncProvisions)
+  → AuthComponent (internal) + buildAuthService(...) (factory pública)
+  → AuthFeatureId (marker neutro) + authAutoEntry (AutoServiceEntry — solo data + lambda)
+  → depends on: feature-auth-api, feature-enc-api (EncryptionApi), observability-api (SdkLogger)
 
 sdk/wiring-e2/
   → depends on: ALL feature-*-impl
-  → fun allEntries() = listOf(coreEntry, encEntry, authEntry, ...)
+  → fun allAutoEntries(context, config) = listOf(observabilityAutoEntry(), encAutoEntry(), authAutoEntry(), ...)
   → object MySdk {
         fun init(context: Context, config: SdkConfig) {
-            allEntries(config).forEach { registry.install(it) }
+            allAutoEntries(context, config).forEach { registry.install(it) }
         }
         inline fun <reified T> get(): T = registry.get(T::class.java)
     }
@@ -538,7 +576,7 @@ sdk/wiring-e2/
 sample-multimodule/
   → depends on: wiring-e2 (implementation), feature-*-api
   → MySdk.init(context, config)
-  → val auth: AuthApi = MySdk.get()  // auto-builds Enc + Core + Auth
+  → val auth: AuthApi = MySdk.get()  // auto-builds Observability + Enc + Auth
 ```
 
 **Por qué E2 encaja naturalmente:**
@@ -551,16 +589,16 @@ El Component es `internal`. El entry es público pero no expone tipos Dagger —
 - La API más limpia para el consumidor: `init()` + `get<T>()`.
 - Sin Feature enum — el consumidor no elige features, pide servicios.
 - Lazy real — `get<AuthApi>()` construye Auth + sus deps, nada más.
-- Añadir feature 51 = un entry + una línea en `allEntries()`.
+- Añadir feature 51 = un entry + una línea en `allAutoEntries(context, config)`.
 - Compile-time safety por Component individual.
 - Components `internal` — máximo aislamiento.
 
 **Contra:**
-- `allEntries()` es un punto central (aunque solo crece en 1 línea por feature).
+- `allAutoEntries(context, config)` es un punto central (aunque solo crece en 1 línea por feature).
 - DFS resuelve en runtime — si una dependencia no fue installed, falla en runtime.
 - ~7,068 ns overhead vs D en init cold (negligible: 0.0004 frames).
-- 3 clases de infraestructura propias (DiComponent, AutoFeatureEntry, AutoRegistry).
-- Requiere `sdk/di-contracts/` (provision interfaces + infra registry).
+- 2 clases de infraestructura propias (AutoServiceEntry, AutoServiceRegistry).
+- Requiere `sdk/di-contracts/` (infra registry neutra) + un `*FeatureId` marker por feature.
 
 **Indicado para:** SDKs que escalan a 50+ features con cross-deps abundantes. El approach Dagger que mejor mapea a esta arquitectura.
 
@@ -570,47 +608,47 @@ El Component es `internal`. El entry es público pero no expone tipos Dagger —
 
 **Compatibilidad: ALTA**
 
-Misma base de provision interfaces per-feature que D/E/E2. Cada feature-impl expone una
-**factory function** pública (`buildXxxProvisions(deps): XxxProvisions`) que encapsula la
-construcción del `DaggerXxxComponent`. El Component queda `internal` — el wiring module
+Misma base de `*Api` interfaces (feature-*-api) + (para multi-servicio) un **Bundle local**
+por feature que D/E/E2. Cada feature-impl expone una **factory function** pública
+(`buildEncBundle(logger): EncBundle`, `buildAuthService(enc, logger): AuthApi`) que encapsula
+la construcción del `DaggerXxxComponent`. El Component queda `internal` — el wiring module
 nunca lo importa. El wiring usa el mismo patrón lazy `ensure*()` que D, pero llama
 factory functions en vez de builders Dagger.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes (= D/E/E2)
+  // (G no usa di-contracts; cada feature define su Bundle local + factory pública)
 
 feature-enc-impl/
-  internal interface EncComponent : EncProvisions { ... }
+  internal interface EncComponent { ... }            // DaggerEncComponent oculto
+  interface EncBundle { fun encryption(): EncryptionApi; fun hash(): HashApi }  // handle multi-servicio
 
   // Factory function pública — Component oculto
-  fun buildEncProvisions(core: CoreProvisions, logger: SdkLogger): EncProvisions {
-    return DaggerEncComponent.builder().core(core).logger(logger).build()
-  }
+  fun buildEncBundle(logger: SdkLogger): EncBundle =
+    DaggerEncComponent.builder().logger(logger).build()
 
 feature-auth-impl/
-  internal interface AuthComponent : AuthProvisions { ... }
+  internal interface AuthComponent { ... }
 
-  fun buildAuthProvisions(core: CoreProvisions, logger: SdkLogger, enc: EncProvisions): AuthProvisions {
-    return DaggerAuthComponent.builder().core(core).logger(logger).enc(enc).build()
-  }
+  fun buildAuthService(enc: EncryptionApi, logger: SdkLogger): AuthApi =
+    DaggerAuthComponent.builder().encryption(enc).logger(logger).build().auth()
 
 sdk/wiring-g/
-  // @Volatile + synchronized(lock) para thread-safety
+  // @Volatile + synchronized(lock) para thread-safety; el logger vive en _logger
   private val lock = Any()
-  @Volatile private var _enc: EncProvisions? = null
+  @Volatile private var _enc: EncBundle? = null
 
-  private fun ensureEnc(core: CoreProvisions): EncProvisions {
+  private fun ensureEnc(): EncBundle {
     _enc?.let { return it }
-    synchronized(lock) { return _enc ?: buildEncProvisions(core, _logger).also { _enc = it } }
+    synchronized(lock) { return _enc ?: buildEncBundle(_logger).also { _enc = it } }
   }
 
-  private fun ensureAuth(core: CoreProvisions): AuthProvisions {
+  private fun ensureAuth(): AuthApi {
     _auth?.let { return it }
     synchronized(lock) {
       _auth?.let { return it }
-      val enc = ensureEnc(core)
-      return buildAuthProvisions(core, _logger, enc).also { _auth = it }
+      val enc = ensureEnc()
+      return buildAuthService(enc.encryption(), _logger).also { _auth = it }
     }
   }
 ```
@@ -619,8 +657,8 @@ sdk/wiring-g/
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada `:impl` compila solo — Component `internal` |
 | R2 App no importa impl | ✅ | App ve solo facade |
-| R3 Features solo ven apis | ✅ | **Provision interfaces, no Components** |
-| R4 Cross-feature | ✅ | **Automático — factory functions reciben provision interfaces** |
+| R3 Features solo ven apis | ✅ | **`*Api` interfaces (+ Bundle local), no Components** |
+| R4 Cross-feature | ✅ | **Automático — factory functions reciben `*Api` interfaces** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ❌ | **`ensure*()` en facade crecen linealmente (igual que D)** |
 | R7 Compile-time safety | ✅ | Dagger valida cada Component + dependencias en compilación |
@@ -647,50 +685,55 @@ de escalabilidad que D.
 **Compatibilidad: MUY ALTA**
 
 Evolución de G que elimina la necesidad de editar el wiring module al añadir features.
-Cada feature-impl declara un `FeatureProvider` (~8 líneas) que encapsula la construcción
-del Component y declara dependencias implícitamente. El resolver construye la cadena de
-dependencias automáticamente vía DFS: `resolver.provision(CoreProvisions::class.java)`
-dentro de `build()` dispara la construcción recursiva.
+Cada feature-impl declara un `FeatureProvider` (~8 líneas, `flavor = Flavor.DAGGER`) cuyo
+mapa `services` publica un constructor por servicio; las dependencias quedan implícitas
+dentro de cada constructor. El resolver construye la cadena automáticamente vía DFS:
+`r.get(EncryptionApi::class.java)` dentro de un constructor dispara la construcción recursiva.
 
-Usa factory functions de G internamente (`buildXxxProvisions`). Zero `@Suppress("UNCHECKED_CAST")`
-— todas las conversiones usan `Class.cast()`.
+Usa factory functions de G internamente (`buildEncBundle`, `buildAuthService`). Zero
+`@Suppress("UNCHECKED_CAST")` — todas las conversiones usan `Class.cast()`.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + FeatureProvider, PureFeatureProvider, KIFeatureProvider, ProvisionResolver (infra)
+  // *Api interfaces (feature-*-api) + *FeatureId markers + FeatureProvider, Resolver, RegistryInfra (infra)
 
 feature-enc-impl/
-  internal interface EncComponent : EncProvisions { ... }
+  internal interface EncBundle { fun encryption(): EncryptionApi; fun hash(): HashApi }
 
-  // Factory function (de G) — Component oculto
-  fun buildEncProvisions(core: CoreProvisions): EncProvisions {
-    return DaggerEncComponent.builder().core(core).build()
+  // Factory function (de G) — DaggerEncComponent oculto
+  fun buildEncBundle(logger: SdkLogger): EncBundle =
+    DaggerEncComponent.builder().logger(logger).build()
+
+  // FeatureProvider — services map, dependencias implícitas vía r.get(...)
+  class EncProvider : FeatureProvider() {
+    override val flavor = Flavor.DAGGER
+    // Ambos servicios salen de UN @EncScope component; el memo lo construye una vez
+    // y lo comparte entre las dos factories (H eager lo cachea de todos modos).
+    private val bundle = SharedComponent<EncBundle>()
+    override val services = mapOf(
+      EncryptionApi::class.java provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.encryption() },
+      HashApi::class.java        provides { r -> bundle { buildEncBundle(r.get(SdkLogger::class.java)) }.hash() },
+    )
   }
 
-  // FeatureProvider — ~8 líneas, dependencias implícitas
-  val encProvider = FeatureProvider(
-    provisionClass = EncProvisions::class.java,
-    build = { resolver ->
-      val core = resolver.provision(CoreProvisions::class.java)  // DFS auto-build
-      buildEncProvisions(core)
-    },
-  )
-
 feature-auth-impl/
-  val authProvider = FeatureProvider(
-    provisionClass = AuthProvisions::class.java,
-    build = { resolver ->
-      val core = resolver.provision(CoreProvisions::class.java)
-      val enc = resolver.provision(EncProvisions::class.java)
-      buildAuthProvisions(core, enc)
-    },
-  )
+  class AuthProvider : FeatureProvider() {
+    override val flavor = Flavor.DAGGER
+    private val auth = SharedComponent<AuthApi>()
+    override val services = mapOf(
+      AuthApi::class.java provides { r ->
+        auth { buildAuthService(r.get(EncryptionApi::class.java), r.get(SdkLogger::class.java)) }
+      },
+    )
+  }
 
 sdk/wiring-h/
-  // Wiring INMUTABLE — descubre providers, registra, done
-  val resolver = ProvisionResolver()
-  allProviders().forEach { resolver.register(it) }
-  // Consumer: resolver.get<AuthApi>() — auto-builds Auth + Enc + Core on demand
+  // Wiring INMUTABLE — descubre providers (ServiceLoader filtrado por Flavor.DAGGER), registra, done
+  val resolver = Resolver()
+  ServiceLoader.load(FeatureProvider::class.java)
+    .filter { it.flavor == Flavor.DAGGER }
+    .forEach { resolver.register(it) }
+  // Consumer: resolver.get<AuthApi>() — auto-builds Auth + Enc on demand
 ```
 
 El wiring module (`wiring-h`) no tiene `when` blocks, no tiene `ensureXxx()`, no requiere
@@ -700,8 +743,8 @@ edición al añadir features. Solo descubre providers y los registra.
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada `:impl` compila solo — Component `internal` |
 | R2 App no importa impl | ✅ | API mínima: `init()` + `get<T>()` |
-| R3 Features solo ven apis | ✅ | **Provision interfaces, no Components** |
-| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.provision()`** |
+| R3 Features solo ven apis | ✅ | **`*Api` interfaces, no Components** |
+| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.get()`** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ✅ | **Wiring inmutable — zero edición central** |
 | R7 Compile-time safety | ⚠️ | Dagger valida cada Component, pero **provider faltante es error runtime** |
@@ -712,10 +755,12 @@ dependencias) — el facade crece linealmente con cada feature. H elimina ese wi
 cada provider declara sus dependencias implícitamente y el resolver las construye
 automáticamente. El wiring module es inmutable.
 
-**Diferenciador vs E2:** E2 usa `AutoFeatureEntry` con `serviceClasses` explícitos
-para indexar Service -> Entry. H usa `FeatureProvider` con dependencias implícitas
-dentro de la lambda `build`. H tiene menos boilerplate (~8 líneas vs ~15 de E2) y
-zero `@Suppress("UNCHECKED_CAST")`. Ambos escalan a 50+ sin editar el facade.
+**Diferenciador vs E2:** E2 usa `AutoServiceEntry`, cuyas **claves del map `services`**
+(`Class<*>`) indexan Service -> Entry. H usa `FeatureProvider` con dependencias
+implícitas dentro de los constructores por-servicio. Ambos comparten ahora la misma forma
+de contrato (`services: Map<Class<*>, (...) -> Any>`); H tiene menos boilerplate (~8
+líneas vs ~15 de E2) y zero `@Suppress("UNCHECKED_CAST")`. Ambos escalan a 50+ sin editar
+el facade.
 
 **Pro:**
 - Wiring module inmutable — zero edición al añadir features.
@@ -736,42 +781,44 @@ importa más que sub-microsegundo de init. El approach Dagger con menor fricció
 
 ---
 
-### Pattern I — PureFeatureProviders (Zero DI Framework)
+### Pattern I — FeatureProviders Flavor.PURE (Zero DI Framework)
 
 **Compatibilidad: MUY ALTA**
 
 Usa el mismo Resolver y mecanismo DFS que H. La diferencia fundamental: cada feature-impl
 construye sus servicios vía **inyección directa por constructor** — sin Dagger, sin Koin,
-sin ningún framework DI. Cada feature declara un `PureFeatureProvider` que encapsula la
-construcción manual.
+sin ningún framework DI. Cada feature declara un `FeatureProvider` con `flavor = Flavor.PURE`
+que encapsula la construcción manual; el wiring lo descubre vía ServiceLoader filtrando por
+ese flavor.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + PureFeatureProvider, ProvisionResolver (infra)
+  // *Api interfaces (feature-*-api) + *FeatureId markers + FeatureProvider, Resolver, RegistryInfra (infra)
 
 feature-enc-impl/
-  // Sin @Component — construcción directa
-  val encProvider = PureFeatureProvider(
-    provisionClass = EncProvisions::class.java,
-    build = { resolver ->
-      val core = resolver.provision(CoreProvisions::class.java)
-      // Inyección directa por constructor — zero framework
-      DefaultEncryptionService(core.config())
-    },
-  )
+  // Sin @Component — construcción directa por constructor en cada factory por-servicio.
+  class EncPureProvider : FeatureProvider() {
+    override val flavor = Flavor.PURE
+    override val services = mapOf(
+      EncryptionApi::class.java provides { r -> DefaultEncryptionService(r.get(SdkLogger::class.java)) },
+      HashApi::class.java provides { DefaultHashService() },
+    )
+  }
 
 sdk/wiring-i/
-  // Idéntico a wiring-h — Resolver + registro de providers
-  val resolver = ProvisionResolver()
-  allProviders().forEach { resolver.register(it) }
+  // Idéntico a wiring-h — Resolver + ServiceLoader filtrado por Flavor.PURE
+  val resolver = Resolver()
+  ServiceLoader.load(FeatureProvider::class.java)
+    .filter { it.flavor == Flavor.PURE }
+    .forEach { resolver.register(it) }
 ```
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada `:impl` compila solo — sin codegen |
 | R2 App no importa impl | ✅ | API mínima: `init()` + `get<T>()` |
-| R3 Features solo ven apis | ✅ | **Provision interfaces, no implementaciones** |
-| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.provision()`** |
+| R3 Features solo ven apis | ✅ | **`*Api` interfaces, no implementaciones** |
+| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.get()`** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ✅ | **Wiring inmutable — zero edición central** |
 | R7 Compile-time safety | ⚠️ | Sin framework que valide — provider faltante es error runtime |
@@ -799,45 +846,52 @@ sin sacrificar auto-discovery. Features con grafos internos simples (pocos objet
 
 ---
 
-### Pattern J — KIFeatureProviders (kotlin-inject / KSP)
+### Pattern J — FeatureProviders Flavor.KI (kotlin-inject / KSP)
 
 **Compatibilidad: MUY ALTA**
 
 Usa el mismo Resolver y mecanismo DFS que H e I. Cada feature-impl declara un
-`KIFeatureProvider` que internamente construye un **kotlin-inject Component** generado
-por KSP. kotlin-inject es compile-time safe como Dagger, pero nativo de Kotlin y KMP-ready.
+`FeatureProvider` con `flavor = Flavor.KI` que internamente construye un **kotlin-inject
+Component** generado por KSP. kotlin-inject es compile-time safe como Dagger, pero nativo de
+Kotlin y KMP-ready. El wiring lo descubre vía ServiceLoader filtrando por ese flavor.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + KIFeatureProvider, ProvisionResolver (infra)
+  // *Api interfaces (feature-*-api) + *FeatureId markers + FeatureProvider, Resolver, RegistryInfra (infra)
 
 feature-enc-impl/
-  // kotlin-inject Component — generado por KSP
-  @Component
-  abstract class EncKIComponent(
-    @get:Provides val config: SdkConfig,
-  ) : EncProvisions
+  // kotlin-inject Component — generado por KSP, interno al feature.
+  @EncKIScope @Component
+  internal abstract class KIEncComponent(@get:Provides val logger: SdkLogger) {
+    abstract val encryption: EncryptionApi
+    abstract val hash: HashApi
+  }
 
-  val encProvider = KIFeatureProvider(
-    provisionClass = EncProvisions::class.java,
-    build = { resolver ->
-      val core = resolver.provision(CoreProvisions::class.java)
-      EncKIComponent::class.create(core.config())  // KSP-generated factory
-    },
-  )
+  class EncKIProvider : FeatureProvider() {
+    override val flavor = Flavor.KI
+    // Ambos servicios salen de UN @EncKIScope KIEncComponent; el memo lo construye
+    // una vez y lo comparte entre las dos factories (J eager lo construye una vez).
+    private val component = SharedComponent<KIEncComponent>()
+    override val services = mapOf(
+      EncryptionApi::class.java provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.encryption },
+      HashApi::class.java        provides { r -> component { KIEncComponent::class.create(logger = r.get(SdkLogger::class.java)) }.hash },
+    )
+  }
 
 sdk/wiring-j/
-  // Idéntico a wiring-h/i — Resolver + registro de providers
-  val resolver = ProvisionResolver()
-  allProviders().forEach { resolver.register(it) }
+  // Idéntico a wiring-h/i — Resolver + ServiceLoader filtrado por Flavor.KI
+  val resolver = Resolver()
+  ServiceLoader.load(FeatureProvider::class.java)
+    .filter { it.flavor == Flavor.KI }
+    .forEach { resolver.register(it) }
 ```
 
 | Requisito | Cumple | Nota |
 |-----------|--------|------|
 | R1 Compilación aislada | ✅ | Cada `:impl` compila solo — KSP per-module |
 | R2 App no importa impl | ✅ | API mínima: `init()` + `get<T>()` |
-| R3 Features solo ven apis | ✅ | **Provision interfaces, no Components** |
-| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.provision()`** |
+| R3 Features solo ven apis | ✅ | **`*Api` interfaces, no Components** |
+| R4 Cross-feature | ✅ | **Automático — DFS vía `resolver.get()`** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ✅ | **Wiring inmutable — zero edición central** |
 | R7 Compile-time safety | ✅ | **kotlin-inject valida cada Component en compilación (KSP)** |
@@ -878,13 +932,13 @@ merger de Gradle/AGP agrega las entradas de cada feature-impl automaticamente.
 Reutiliza los mismos `FeatureProvider` que Pattern H -- solo cambia el mecanismo
 de discovery. Requiere `Context` en `init(context, config)`.
 
-```
+```kotlin
 sdk/di-contracts/
-  // Provision interfaces + scopes + FeatureProvider, Resolver (infra) — mismos que H
+  // *Api interfaces (feature-*-api) + *FeatureId markers + FeatureProvider, Resolver (infra) — mismos que H
 
 feature-enc-impl/
-  // Mismos FeatureProviders que H — sin cambios
-  class EncProvider : FeatureProvider<EncProvisions>(...) { ... }
+  // Mismos FeatureProviders que H — sin cambios (flavor = Flavor.DAGGER)
+  class EncProvider : FeatureProvider() { override val flavor = Flavor.DAGGER; override val services = mapOf(...) }
 
   // AndroidManifest.xml — 1 entrada meta-data
   <service android:name="com.grinwich.sdk.wiring.k.ComponentDiscoveryService">
@@ -895,9 +949,13 @@ feature-enc-impl/
 sdk/wiring-k/
   // ComponentDiscovery lee meta-data via PackageManager
   object MultiModuleSdkK : MultiModuleSdkApi {
-      private val resolver = Resolver()
+      private val resolver = Resolver(allowlist = ProviderAllowlist.strict(KApprovedProviders.FQNS))
       override fun init(context: Context, config: SdkConfig) {
-          resolver.init(config)
+          // Context + SdkConfig entran como SyntheticFeatureProvider (no hay resolver.init())
+          resolver.register(SyntheticFeatureProvider(mapOf(
+              SdkConfig::class.java to config,
+              Context::class.java to context.applicationContext,
+          )))
           ComponentDiscovery.discover(context).forEach { resolver.register(it) }
           _initialized = true
       }
@@ -909,8 +967,8 @@ sdk/wiring-k/
 |-----------|--------|------|
 | R1 Compilacion aislada | ✅ | Cada `:impl` compila solo -- Component `internal` |
 | R2 App no importa impl | ✅ | API minima: `init(context, config)` + `get<T>()` |
-| R3 Features solo ven apis | ✅ | **Provision interfaces, no Components** |
-| R4 Cross-feature | ✅ | **Automatico -- DFS via `resolver.provision()`** |
+| R3 Features solo ven apis | ✅ | **`*Api` interfaces, no Components** |
+| R4 Cross-feature | ✅ | **Automatico -- DFS via `resolver.get()`** |
 | R5 Lean binary | ✅ | Solo los `:impl` incluidos |
 | R6 Escalabilidad | ✅ | **Wiring inmutable -- zero edicion central** |
 | R7 Compile-time safety | ⚠️ | Dagger valida cada Component, pero **provider faltante es error runtime** |
@@ -1083,7 +1141,7 @@ Un patrón puede ser zero-touch en un eje y manual en el otro. Ver `docs/shared/
 | **C** | Archivos META-INF (auto) | `when (serviceClass)` por Component (5 lugares) | 50 archivos + 500 ramas distribuidas |
 | **D** | `when` blocks en facade (1 sitio sirve a ambos ejes) | mismo `when` | Facade de 500+ líneas |
 | **E** | Feature enum + `when` blocks | mismo `when` | Enum 50 entries + 500 ramas |
-| **E2** | `allEntries()` list (semi-central) | Nada — registry HashMap | 1 línea/feature, 0 por API |
+| **E2** | `allAutoEntries(context, config)` list (semi-central) | Nada — registry HashMap | 1 línea/feature, 0 por API |
 | **G** | `ensure*()` en facade | `when` en facade | Doble crecimiento (50 ensure + 500 ramas) |
 | **H** | Nada — ServiceLoader auto | Nada — Resolver HashMap | **Zero edición end-to-end** |
 | **H2** | Nada — ServiceLoader auto | Nada — Resolver HashMap (factory lazy por servicio) | **Zero edición end-to-end** |
@@ -1157,89 +1215,90 @@ end-to-end también. Coste: mantener el procesador. Ver Req 11 en `docs/shared/r
 En la arquitectura api/impl, `sdk-wiring` necesita construir `DaggerAuthComponent`.
 ¿El Component de `feature-auth-impl` debe ser público?
 
-### Solución implementada: Component público con Provision Interface
+### Solución implementada: Component `internal` + factory function pública
 
 **Código real** — ver `feature-auth-impl/AuthComponent.kt`:
 
 ```kotlin
-// feature-auth-impl — Component público, pero tipado como AuthProvisions
+// feature-auth-impl — Component completamente interno (DaggerAuthComponent oculto)
 @AuthScope
-@Component(
-    dependencies = [CoreProvisions::class, EncProvisions::class],  // ← contratos
-    modules = [AuthModule::class],
-)
-interface AuthComponent : AuthProvisions {
-    override fun auth(): AuthApi
+@Component(modules = [AuthModule::class])
+internal interface AuthComponent {
+    fun auth(): AuthApi
     @Component.Builder interface Builder {
-        fun core(core: CoreProvisions): Builder
-        fun enc(enc: EncProvisions): Builder
+        @BindsInstance fun encryption(enc: EncryptionApi): Builder
+        @BindsInstance fun logger(logger: SdkLogger): Builder
         fun build(): AuthComponent
     }
 }
+
+// Factory pública que oculta el Component — recibe *Api interfaces, devuelve *Api
+fun buildAuthService(enc: EncryptionApi, logger: SdkLogger): AuthApi =
+    DaggerAuthComponent.builder().encryption(enc).logger(logger).build().auth()
 ```
 
-`sdk-wiring` importa `DaggerAuthComponent` pero almacena el resultado como
-`AuthProvisions` (la provision interface). El resto del código solo ve el contrato.
+El wiring nunca importa `DaggerAuthComponent`: solo invoca `buildAuthService(...)` y
+almacena el resultado como `AuthApi` (la interfaz de `feature-auth-api`). El resto del
+código solo ve el contrato `*Api`.
 
 **Código real** — ver `sdk/sdk-wiring/MultiModuleSdk.kt`:
 
 ```kotlin
-// sdk-wiring — @Volatile + synchronized(lock) para thread-safety
-@Volatile private var _auth: AuthProvisions? = null
+// sdk-wiring — @Volatile + synchronized(lock) para thread-safety; el logger vive en _logger
+@Volatile private var _auth: AuthApi? = null
 
-private fun ensureAuth(core: CoreProvisions): AuthProvisions {
+private fun ensureAuth(): AuthApi {
     _auth?.let { return it }
     synchronized(lock) {
         _auth?.let { return it }
-        val enc = ensureEnc(core)
-        return DaggerAuthComponent.builder()
-            .core(core).logger(_logger).enc(enc).build()
-            .also { _auth = it }
+        val enc = ensureEnc()
+        return buildAuthService(enc.encryption(), _logger).also { _auth = it }
     }
 }
 ```
 
-### Alternativa: Factory function (Component interno) — Pattern G
+### Alternativa: Component público (sin factory)
 
 ```kotlin
-// feature-auth-impl — Component completamente interno
-internal interface AuthComponent : AuthProvisions { ... }
-
-// Factory pública que oculta el Component
-fun buildAuthProvisions(core: CoreProvisions, logger: SdkLogger, enc: EncProvisions): AuthProvisions {
-    return DaggerAuthComponent.builder().core(core).logger(logger).enc(enc).build()
+// feature-auth-impl — Component público; el wiring importaría DaggerAuthComponent directamente
+@AuthScope
+@Component(modules = [AuthModule::class])
+interface AuthComponent {
+    fun auth(): AuthApi
+    @Component.Builder interface Builder { ... }
 }
 ```
 
-**Pro:** Component 100% oculto. Solo la factory es pública.
-**Contra:** Boilerplate — una factory por feature.
+**Pro:** Sin boilerplate de factory por feature.
+**Contra:** El wiring se acopla a tipos Dagger (`DaggerAuthComponent`) — el Component deja de ser `internal`.
 
-Este es el patrón que implementa Pattern G (`sdk/wiring-g/`). El wiring llama
-`buildAuthProvisions(core, _logger, enc)` en vez de `DaggerAuthComponent.builder()`.
-Ver sección [Dagger G — Factory Functions](#dagger-g--factory-functions) para
-el análisis completo.
+El patrón con factory function (Component `internal`) es el que implementan el baseline (D)
+y Pattern G (`sdk/wiring-g/`): el wiring llama `buildAuthService(enc.encryption(), _logger)`
+en vez de `DaggerAuthComponent.builder()`. Ver sección
+[Dagger G — Factory Functions](#dagger-g--factory-functions) para el análisis completo.
 
 ### Alternativa: Entry con build lambda (E2 natural)
 
 ```kotlin
-// feature-auth-impl — Component interno, entry público
-internal interface AuthComponent : AuthProvisions { ... }
+// feature-auth-impl — Component interno; entry público vive en wiring-e2/Entries.kt
+internal interface AuthComponent { ... }
 
-val authEntry = AutoFeatureEntry(
-    componentClass = AuthComponent::class.java,
-    dependencies = setOf(CoreProvisions::class.java, EncProvisions::class.java),
-    build = { registry ->
-        DaggerAuthComponent.builder()
-            .core(registry.component(CoreProvisions::class.java))
-            .enc(registry.component(EncProvisions::class.java))
-            .build()
-    },
-    ...
+val authEntry = AutoServiceEntry(
+    featureId = AuthFeatureId::class.java,
+    dependencies = setOf(ObservabilityFeatureId::class.java, EncFeatureId::class.java),
+    services = mapOf(
+        AuthApi::class.java to { r ->
+            buildAuthService(
+                encryption = r.get(EncryptionApi::class.java),
+                logger = r.get(SdkLogger::class.java),
+            )
+        },
+    ),
 )
 ```
 
 **Pro:** El Component es `internal`. La lambda se ejecuta en `:impl` — accede al código generado.
-**Contra:** El entry expone `Class<AuthComponent>` como `Class<*>`, no como tipo usable.
+**Contra:** El entry declara dependencias vía `*FeatureId` markers (no como tipos Component usables); el orden se resuelve por DFS en runtime.
 
 **E2 encaja naturalmente** porque su diseño separa declaración (entry) de construcción (lambda).
 
@@ -1259,7 +1318,7 @@ val authEntry = AutoFeatureEntry(
 | Zero framework DI, grafos internos simples | **I** | J (si se quiere compile-time safety) |
 | App consumidora usa Dagger, SDK debe ser KMP | **Hybrid** | J (kotlin-inject nativo KMP) |
 | Máxima compile-time safety, < 20 features | **D** / **G** | — |
-| Equipos grandes (10+), zero edición central | **H**, **I**, **J** o **K** | E2 (si se acepta allEntries()) |
+| Equipos grandes (10+), zero edición central | **H**, **I**, **J** o **K** | E2 (si se acepta allAutoEntries(context, config)) |
 | Encapsulamiento máximo de Components (internal) | **G**, **H**, **I**, **J**, **K** o **E2** | — |
 | Máxima velocidad de desarrollo | **Koin** | — |
 | Features 100% independientes (zero cross-deps) | **B** | C (si auto-discovery importa) |
@@ -1270,58 +1329,64 @@ val authEntry = AutoFeatureEntry(
 
 ### Estructura de sdk/di-contracts
 
-Todas las provision interfaces, scopes, y la infraestructura del registry viven en un unico
-modulo `sdk/di-contracts/`. Cada feature-impl depende de este modulo para obtener las
-provision interfaces que necesita (CoreProvisions, EncProvisions, etc.).
+`sdk/di-contracts/` es **neutro**: contiene solo la infraestructura DI (contratos +
+registries) y los scopes per-feature. NO importa ningun tipo de `sdk/api` ni de los
+`feature-*-api`. Cada feature-impl publica sus servicios como `*Api` interfaces (definidas en
+su `feature-*-api`) y se identifica en los registries keyed-by-feature mediante un `*FeatureId`
+marker neutro que define en su propio modulo.
 
 ```
 sdk/di-contracts/
-  → CoreProvisions (solo config() — NO logger)
-  → ObservabilityProvisions (logger() — separado de Core)
-  → EncProvisions, AuthProvisions, StorProvisions, AnaProvisions, SynProvisions
-  → Scopes: @EncScope, @AuthScope, @StorScope, @AnaScope, @SynScope
-  → RegistryInfra, FeatureProvider, PureFeatureProvider, KIFeatureProvider, Resolver
-  (K reutiliza FeatureProvider — sin contratos adicionales)
+  → FeatureContribution, FeatureProvider (con Flavor), SyntheticFeatureProvider
+  → Resolver (eager/lazy, DFS)
+  → RegistryInfra: ServiceEntry/ServiceRegistry (E) + AutoServiceEntry/AutoServiceRegistry (E2)
+  → SharedComponent, ProviderAllowlist, ServiceKey
+  → Scopes: @EncScope, @AuthScope, @StorScope, @AnaScope, @SynScope (solo javax.inject)
+  (K reutiliza los mismos FeatureProvider que H — sin contratos adicionales)
 ```
 
-**Limitacion conocida:** todos los feature-impl ven todas las provision interfaces
-transitivamente. En produccion se podria separar en modulos per-feature para aislamiento
-Gradle estricto, pero en este demo se mantiene un unico modulo por simplicidad.
+**Limitacion conocida:** los `*FeatureId` markers viven cada uno en su feature-impl, asi que
+no hay acoplamiento transitivo entre features a traves de `di-contracts`. El unico riesgo es
+que un feature-impl dependa de un `feature-*-api` ajeno solo para una cross-dep; eso es
+explicito y deseado (R3/R4).
 
-### Por que se extrajo core-api
+### Por que SdkConfig vive en sdk/api
 
-`CoreProvisions` expone `SdkConfig`. Si ese tipo viviera en `sdk/api` (umbrella de todas las
-feature-apis), entonces `sdk/di-contracts` dependeria del umbrella, y cualquier feature-impl
-que dependiera de `di-contracts` veria transitivamente todas las APIs de todas las features.
-
-Para evitarlo, `SdkConfig` se extrajo a `feature-core-api/` y `SdkLogger` a `observability-api/`:
+`SdkConfig` es infraestructura compartida por todas las features. Vive en `sdk/api`
+(umbrella). `di-contracts` NO lo importa: en init, el wiring lo inyecta como un
+`SyntheticFeatureProvider` (Resolver) o lo pasa por la lambda `build` de un entry
+(ServiceRegistry/AutoServiceRegistry), de modo que `di-contracts` permanece 100% neutro.
+`SdkLogger` vive en `observability-api/`.
 
 ```
-feature-core-api/              → SdkConfig (zero deps)
+sdk/api/                       → SdkConfig + StorageBackend + MultiModuleSdkApi + re-exports feature-apis
 observability-api/             → SdkLogger (interface)
-feature-observability-impl/    → AndroidSdkLogger (impl)
-sdk/di-contracts/              → CoreProvisions (depende solo de feature-core-api, no de sdk/api)
+feature-observability-impl/    → AndroidSdkLogger (impl, persistent)
+sdk/di-contracts/              → NEUTRO: contratos + registries + scopes (cero imports de api/feature-api)
 ```
 
 ### Aislamiento de feature-impl
 
 Los feature-impl no dependen de `impl-common-d-c` (que solo se usa en patrones monoliticos).
 Cada feature-impl depende directamente de los feature-*-api especificos que necesita y de
-`di-contracts` para las provision interfaces. Esto garantiza aislamiento real:
+`di-contracts` para la infraestructura (FeatureProvider/Resolver/registries) + scopes. Esto
+garantiza aislamiento real:
 
 ```
-feature-auth-impl → di-contracts (provision interfaces)
-                   → feature-auth-api (AuthApi)
+feature-auth-impl → di-contracts (FeatureProvider, Flavor, Resolver, @AuthScope)
+                   → feature-auth-api (AuthApi) + AuthFeatureId (marker propio)
                    → feature-enc-api (EncryptionApi, cross-feature dep)
-                   → feature-core-api (SdkConfig)
                    → observability-api (SdkLogger)
+                   → sdk/api (SdkConfig)
 ```
 
 ### Insight clave: aislamiento a nivel de contratos
 
-A nivel de contratos DI, el grafo de dependencias se expresa sobre provision interfaces tipadas.
-Cada feature-impl declara `dependencies=[CoreProvisions::class, EncProvisions::class]` -- el
-compilador Dagger valida que esas provision interfaces tengan los metodos requeridos.
+A nivel de contratos DI, el grafo de dependencias se expresa sobre `*Api` interfaces (los
+contratos publicos de cada `feature-*-api`). Cada provider/entry pide sus cross-deps con
+`resolver.get(EncryptionApi::class.java)` (Resolver) o `registry.get(EncryptionApi::class.java)`
+(registries); el `DaggerXxxComponent` interno de cada feature las recibe via `@BindsInstance`,
+de modo que el compilador Dagger valida cada Component contra esos `*Api` en compilacion.
 
 ---
 
@@ -1362,12 +1427,14 @@ Para la arquitectura **api / impl / integration** con visibilidad estricta:
 
 8. **Hybrid** es la respuesta cuando el SDK es KMP pero la app consumidora es Dagger.
 
-9. **Provision interfaces son el enabler** para D, E, E2, G, H, H2, I, J, K, L, M, N, O, O2, P, P2, Q y Q2 en multi-módulo.
+9. **Las `*Api` interfaces (en cada `feature-*-api`) son el enabler** para D, E, E2, G, H, H2, I, J, K, L, M, N, O, O2, P, P2, Q y Q2 en multi-módulo.
    Sin ellas, los features dependerían de `@Component` classes (implementaciones)
    de otros features — violando la regla de "features solo conocen apis".
-   Dagger acepta cualquier interfaz en `dependencies=[...]`, no requiere `@Component`.
+   Cada feature pide sus cross-deps como `*Api` (`resolver.get(EncryptionApi::class.java)`) y su
+   `DaggerXxxComponent` interno las recibe via `@BindsInstance`. Los registries keyed-by-feature
+   (E/E2) identifican cada feature con un `*FeatureId` marker neutro, no con una interfaz tipada.
    G lleva esto un paso más allá: los Components son `internal` y solo se exponen
-   factory functions que retornan provision interfaces.
+   factory functions que retornan `*Api` (o un Bundle local para multi-servicio).
    H lleva esto un paso más allá que G: el wiring module es inmutable y resuelve
    dependencias vía DFS, eliminando la necesidad de `ensure*()` manuales.
    H2 es el hermano lazy-factory de H — mismo discovery y mismos providers, pero el
@@ -1377,10 +1444,11 @@ Para la arquitectura **api / impl / integration** con visibilidad estricta:
    ~+5% mas lento en el grafo real del demo). Ver `docs/pattern-h2-benchmark-report.md`.
    K reutiliza los mismos FeatureProviders que H pero con manifest metadata como
    mecanismo de discovery en vez de ServiceLoader.
-   I y J usan el mismo Resolver y mecanismo DFS que H, pero con provider types distintos:
-   I (`PureFeatureProvider`) elimina completamente el framework DI — inyección directa por constructor.
-   J (`KIFeatureProvider`) usa kotlin-inject Components generados por KSP.
-   Ver implementación real en `sdk/di-contracts/` (provision interfaces) + `feature-*-impl/`.
+   I y J usan el mismo Resolver y mecanismo DFS que H, pero con un `Flavor` distinto en el
+   mismo `FeatureProvider` (el wiring filtra por flavor en ServiceLoader):
+   I (`Flavor.PURE`) elimina completamente el framework DI — inyección directa por constructor.
+   J (`Flavor.KI`) usa kotlin-inject Components generados por KSP.
+   Ver implementación real en `feature-*-impl/` (providers con flavor + `*Api`) + `sdk/di-contracts/` (infra neutra).
 
 **No hay approach universalmente mejor.** La elección depende de: tamaño del SDK,
 cantidad de cross-deps, requisito de KMP, compile-time safety, y equipo disponible
